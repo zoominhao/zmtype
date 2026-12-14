@@ -1,0 +1,186 @@
+import Foundation
+import XCTest
+@testable import ZMTypeCore
+
+final class ZMTypeCoreTests: XCTestCase {
+    // MARK: - TextClassifier
+
+    func testClassifyChineseAndMixedText() {
+        let settings = AppSettings()
+        XCTAssertEqual(
+            TextClassifier.classify("今天下午我们同步一下 API 设计的进度", isManualTrigger: false, settings: settings),
+            .process(.translateZhToEn)
+        )
+        XCTAssertEqual(
+            TextClassifier.classify("好", isManualTrigger: false, settings: settings),
+            .skip("too_short_zh")
+        )
+        XCTAssertEqual(
+            TextClassifier.classify("好", isManualTrigger: true, settings: settings),
+            .process(.translateZhToEn)
+        )
+    }
+
+    func testClassifyEnglishText() {
+        var settings = AppSettings()
+        XCTAssertEqual(
+            TextClassifier.classify("I will check this issue tomorrow morning.", isManualTrigger: false, settings: settings),
+            .process(.polishEn)
+        )
+        XCTAssertEqual(
+            TextClassifier.classify("looks good", isManualTrigger: false, settings: settings),
+            .skip("too_short_en")
+        )
+        XCTAssertEqual(
+            TextClassifier.classify("looks good", isManualTrigger: true, settings: settings),
+            .process(.polishEn)
+        )
+
+        settings.autoPolishEnglish = false
+        XCTAssertEqual(
+            TextClassifier.classify("I will check this issue tomorrow morning.", isManualTrigger: false, settings: settings),
+            .skip("auto_polish_disabled")
+        )
+        XCTAssertEqual(
+            TextClassifier.classify("I will check this issue tomorrow morning.", isManualTrigger: true, settings: settings),
+            .process(.polishEn)
+        )
+    }
+
+    func testClassifySkipsURLsNumbersAndCode() {
+        let settings = AppSettings()
+        XCTAssertEqual(
+            TextClassifier.classify("https://example.com/docs/getting-started", isManualTrigger: false, settings: settings),
+            .skip("url_or_path")
+        )
+        XCTAssertEqual(
+            TextClassifier.classify("/usr/local/bin/swift", isManualTrigger: false, settings: settings),
+            .skip("url_or_path")
+        )
+        XCTAssertEqual(
+            TextClassifier.classify("123456 - 7890", isManualTrigger: false, settings: settings),
+            .skip("symbols_only")
+        )
+        XCTAssertEqual(
+            TextClassifier.classify("if (a == b) { return c(); }", isManualTrigger: false, settings: settings),
+            .skip("code_like")
+        )
+    }
+
+    // MARK: - PromptBuilder
+
+    func testPromptBuilderIncludesGlossaryAndSanitizesOutput() {
+        var settings = AppSettings()
+        settings.globalGlossary = "CI = Continuous Integration / PR = Pull Request"
+        settings.userProfileContext = "Software engineer"
+
+        let pair = PromptBuilder.build(
+            text: "请帮我检查一下 CI 上的 PR 测试结果",
+            task: .translateZhToEn,
+            tone: .professional,
+            settings: settings
+        )
+        XCTAssertTrue(pair.systemPrompt.contains("CI = Continuous Integration"))
+        XCTAssertTrue(pair.systemPrompt.contains("Software engineer"))
+        XCTAssertTrue(pair.systemPrompt.contains("professional"))
+
+        let strippedFence = PromptBuilder.sanitizeModelOutput("```\nPlease check the CI test.\n```", original: "请检查")
+        XCTAssertEqual(strippedFence, "Please check the CI test.")
+
+        let strippedQuotes = PromptBuilder.sanitizeModelOutput("\"Sounds good to me.\"", original: "我觉得可以")
+        XCTAssertEqual(strippedQuotes, "Sounds good to me.")
+
+        let preservedQuotes = PromptBuilder.sanitizeModelOutput("\"Hello\"", original: "\"你好\"")
+        XCTAssertEqual(preservedQuotes, "\"Hello\"")
+    }
+
+    // MARK: - LLMService Parsers & SSRF
+
+    func testValidatedEndpointBlocksMetadataHosts() {
+        XCTAssertNotNil(LLMService.validatedEndpoint("https://api.openai.com/v1/chat/completions"))
+        XCTAssertNotNil(LLMService.validatedEndpoint("http://127.0.0.1:11434/v1/chat/completions"))
+        XCTAssertNil(LLMService.validatedEndpoint("http://169.254.169.254/latest/meta-data"))
+        XCTAssertNil(LLMService.validatedEndpoint("http://metadata.google.internal/computeMetadata/v1"))
+        XCTAssertNil(LLMService.validatedEndpoint("file:///etc/passwd"))
+    }
+
+    func testParseOpenAIStreamingAndNonStreaming() throws {
+        let line1 = #"data: {"choices":[{"delta":{"content":"Hello "}}]}"#
+        let line2 = #"data: {"choices":[{"delta":{"content":"world"}}]}"#
+        let doneLine = "data: [DONE]"
+
+        XCTAssertEqual(LLMService.parseOpenAISSELine(line1), .delta("Hello "))
+        XCTAssertEqual(LLMService.parseOpenAISSELine(line2), .delta("world"))
+        XCTAssertEqual(LLMService.parseOpenAISSELine(doneLine), .done)
+        XCTAssertEqual(LLMService.parseOpenAISSELine("event: ping"), .ignore)
+
+        let json = Data(#"{"choices":[{"message":{"content":"Polished sentence."}}]}"#.utf8)
+        XCTAssertEqual(try LLMService.parseOpenAIResponse(json), "Polished sentence.")
+    }
+
+    func testParseAnthropicStreamingAndNonStreaming() throws {
+        let deltaLine = #"data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi there"}}"#
+        let stopLine = #"data: {"type":"message_stop"}"#
+
+        XCTAssertEqual(LLMService.parseAnthropicSSELine(deltaLine), .delta("Hi there"))
+        XCTAssertEqual(LLMService.parseAnthropicSSELine(stopLine), .done)
+
+        let json = Data(#"{"content":[{"type":"text","text":"Clean reply."}]}"#.utf8)
+        XCTAssertEqual(try LLMService.parseAnthropicResponse(json), "Clean reply.")
+    }
+
+    func testParseOllamaTagsResponse() throws {
+        let json = Data(#"{"models":[{"name":"qwen2.5:7b"},{"name":"gemma3:4b"}]}"#.utf8)
+        XCTAssertEqual(try LLMService.parseOllamaTagsResponse(json), ["gemma3:4b", "qwen2.5:7b"])
+    }
+
+    // MARK: - Settings Persistence, Custom Profiles & Blacklist
+
+    func testSettingsPersistenceProfilesAndBlacklist() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ZMTypeTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let zmTypeFile = tmpDir.appendingPathComponent("zmtype.json")
+
+        var settings = AppSettings()
+        settings.openAIBaseURL = "https://gateway.example.invalid/v1"
+        settings.openAIAPIKey = "unit-test-placeholder-a"
+        settings.openAIModel = "fast-model"
+        settings.openAIPresetModels = ["fast-model", "accurate-model"]
+        let p1 = settings.saveCurrentAsProfile(named: "Work Proxy")
+
+        settings.openAIBaseURL = "https://api.openai.com/v1"
+        settings.openAIAPIKey = "unit-test-placeholder-b"
+        settings.openAIModel = "gpt-4o-mini"
+        let p2 = settings.saveCurrentAsProfile(named: "Personal OpenAI")
+
+        settings.selectProfile(p1.id)
+        XCTAssertEqual(settings.openAIBaseURL, "https://gateway.example.invalid/v1")
+        XCTAssertEqual(settings.openAIModel, "fast-model")
+        XCTAssertEqual(settings.activeModelLabel, "Work Proxy · fast-model")
+
+        settings.globalGlossary = "SDK / API / CI"
+        settings.userProfileContext = "Software Engineer"
+        settings.save(to: zmTypeFile)
+
+        let loaded = AppSettings.load(from: zmTypeFile)
+        XCTAssertEqual(loaded.customProfiles.count, 2)
+        XCTAssertEqual(loaded.selectedProfileID, p1.id)
+        XCTAssertEqual(loaded.openAIAPIKey, "unit-test-placeholder-a")
+        XCTAssertEqual(loaded.globalGlossary, "SDK / API / CI")
+        XCTAssertTrue(loaded.isBundleBlacklisted("com.zoomin.zmtype"))
+        XCTAssertTrue(loaded.isBundleBlacklisted("com.apple.terminal"))
+
+        var mutableLoaded = loaded
+        mutableLoaded.deleteSelectedProfile()
+        XCTAssertEqual(mutableLoaded.customProfiles.count, 1)
+        XCTAssertEqual(mutableLoaded.selectedProfileID, p2.id)
+        XCTAssertEqual(mutableLoaded.openAIModel, "gpt-4o-mini")
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: zmTypeFile.path)
+        let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(perms, 0o600)
+    }
+}
