@@ -65,6 +65,50 @@ public enum TextClassifier {
         }
     }
 
+    /// Classifies read-only selected text (from chat history, web pages, emails, docs).
+    public static func classifyReadSelection(
+        _ rawText: String,
+        isManualTrigger: Bool
+    ) -> ClassificationOutcome {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return .skip("empty")
+        }
+
+        let maxLen = isManualTrigger ? maxManualTextLength : 3_000
+        if trimmed.count > maxLen {
+            return .skip("too_long")
+        }
+
+        if looksLikePureURLOrPath(trimmed) {
+            return .skip("url_or_path")
+        }
+
+        if looksLikeNumbersOrSymbolsOnly(trimmed) {
+            return .skip("symbols_only")
+        }
+
+        if !isManualTrigger && looksLikeCodeSnippet(trimmed) {
+            return .skip("code_like")
+        }
+
+        let zhCount = chineseCharacterCount(in: trimmed)
+        let enWords = englishWordCount(in: trimmed)
+
+        if enWords > 0 && (zhCount == 0 || enWords >= zhCount) {
+            if enWords <= 2 && trimmed.count <= 42 && !trimmed.contains("\n") && !trimmed.contains("\r") {
+                return .process(.explainWordEnToZh)
+            }
+            return .process(.translateEnToZh)
+        }
+
+        if isManualTrigger && zhCount > 0 {
+            return .process(.translateZhToEn)
+        }
+
+        return .skip("no_foreign_text")
+    }
+
     public static func chineseCharacterCount(in text: String) -> Int {
         var count = 0
         for scalar in text.unicodeScalars {

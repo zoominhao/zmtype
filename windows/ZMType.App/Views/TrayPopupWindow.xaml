@@ -114,6 +114,75 @@
                 </StackPanel>
             </Border>
 
+            <!-- Per-Message Pause Banner -->
+            <Border x:Name="PausedMessageBanner"
+                    Visibility="Collapsed"
+                    Background="#FFFBEB"
+                    BorderBrush="#FDE68A"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="9,6"
+                    Margin="0,0,0,10">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="⏸ 当前消息已暂停自动翻译"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   Foreground="#B45309"/>
+                        <TextBlock Text="发送/切会话/切应用后自动恢复，或按快捷键呼出"
+                                   FontSize="10"
+                                   Foreground="#92400E"
+                                   Margin="0,2,6,0"/>
+                    </StackPanel>
+                    <Button Grid.Column="1"
+                            Content="恢复"
+                            Style="{StaticResource OutlineBtnStyle}"
+                            Padding="7,2"
+                            FontSize="11"
+                            VerticalAlignment="Center"
+                            Click="OnResumePausedMessageClick"/>
+                </Grid>
+            </Border>
+
+            <!-- Quoted Reply Context Indicator -->
+            <Border x:Name="QuotedContextBanner"
+                    Visibility="Collapsed"
+                    Background="#F0FDFA"
+                    BorderBrush="#99F6E4"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="9,6"
+                    Margin="0,0,0,10">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="❝ 已引用回复上下文（下次输入自动带入）"
+                                   FontSize="10.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="#0F766E"/>
+                        <TextBlock x:Name="QuotedContextText"
+                                   FontSize="11"
+                                   Foreground="#115E59"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,2,6,0"/>
+                    </StackPanel>
+                    <Button Grid.Column="1"
+                            Content="清除"
+                            Style="{StaticResource OutlineBtnStyle}"
+                            Padding="7,2"
+                            FontSize="11"
+                            VerticalAlignment="Center"
+                            Click="OnClearQuotedContextClick"/>
+                </Grid>
+            </Border>
+
             <Border Height="1" Background="#E2E8F0" Margin="0,0,0,10"/>
 
             <!-- Auto trigger toggle -->

@@ -20,6 +20,10 @@ public sealed class FloatingPanelState : INotifyPropertyChanged
     private string _engineLabel = string.Empty;
     private int? _latencyMs;
     private string _captureModeLabel = string.Empty;
+    private bool _isAdvancedExpanded;
+    private string _extraContext = string.Empty;
+    private bool _isReadOnly;
+    private string _quotedReplyContext = string.Empty;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -89,7 +93,37 @@ public sealed class FloatingPanelState : INotifyPropertyChanged
         set => SetField(ref _captureModeLabel, value);
     }
 
+    public bool IsAdvancedExpanded
+    {
+        get => _isAdvancedExpanded;
+        set => SetField(ref _isAdvancedExpanded, value);
+    }
+
+    public string ExtraContext
+    {
+        get => _extraContext;
+        set => SetField(ref _extraContext, value);
+    }
+
+    public bool IsReadOnly
+    {
+        get => _isReadOnly;
+        set { if (SetField(ref _isReadOnly, value)) OnPropertyChanged(nameof(CanAccept)); }
+    }
+
+    public string QuotedReplyContext
+    {
+        get => _quotedReplyContext;
+        set => SetField(ref _quotedReplyContext, value);
+    }
+
     public bool CanAccept =>
+        IsVisible
+        && !IsReadOnly
+        && !string.IsNullOrWhiteSpace(OutputText)
+        && ErrorMessage is null;
+
+    public bool CanCopy =>
         IsVisible
         && !string.IsNullOrWhiteSpace(OutputText)
         && ErrorMessage is null;
@@ -116,7 +150,13 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         TextTaskKind Task,
         WritingTone Tone,
         LlmEngineKind Engine,
-        string Model);
+        string Model,
+        string ExtraContext);
+
+    private sealed record PausedInputScope(
+        IntPtr TargetHwnd,
+        string WindowTitle,
+        string ElementSignature);
 
     private const int MaxCacheEntries = 40;
 
@@ -126,10 +166,22 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
     private readonly WindowsInputMonitor _inputMonitor;
 
     private FloatingPreviewWindow? _floatingWindow;
+    private SelectionBadgeWindow? _selectionBadgeWindow;
     private SettingsWindow? _settingsWindow;
 
     private CapturedInput? _currentCapture;
+    private CapturedInput? _pendingBadgeCapture;
+    private TextTaskKind _pendingBadgeTaskKind;
     private CancellationTokenSource? _activeCts;
+
+    // Quoted reply context (from read-only selection -> next write reply)
+    private string _quotedReplyContext = string.Empty;
+    private DateTime _quotedReplyContextAt = DateTime.MinValue;
+    private static readonly TimeSpan QuotedContextTtl = TimeSpan.FromMinutes(10);
+
+    // Per-message temporary pause (invalidated on send/clear, conversation/tab switch, app switch, or manual hotkey)
+    private PausedInputScope? _pausedInputScope;
+    private CancellationTokenSource? _pauseRecheckCts;
 
     // Anti-loop & UX guards
     private bool _isPerformingSyntheticOperation;
@@ -192,6 +244,25 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
 
     public IReadOnlyList<string> OllamaModels => _ollamaModels;
 
+    public bool IsCurrentMessagePaused => _pausedInputScope is not null;
+
+    public string ActiveQuotedReplyContext
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(_quotedReplyContext))
+            {
+                return string.Empty;
+            }
+            if (DateTime.UtcNow - _quotedReplyContextAt > QuotedContextTtl)
+            {
+                _quotedReplyContext = string.Empty;
+                return string.Empty;
+            }
+            return _quotedReplyContext;
+        }
+    }
+
     public AppCoordinator(Dispatcher dispatcher)
     {
         _dispatcher = dispatcher;
@@ -213,12 +284,15 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         CancelActiveRequest();
         _inputMonitor.Stop();
         _hotkeyManager.Unregister();
+        _selectionBadgeWindow?.HideBadge();
         _floatingWindow?.HidePanel();
     }
 
     public void SaveSettings()
     {
         Settings.Save();
+        _cache.Clear();
+        _cacheOrder.Clear();
         RegisterHotkey();
         SettingsChanged?.Invoke();
         OnPropertyChanged(nameof(Settings));
@@ -262,6 +336,8 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         }
 
         _inputMonitor.CancelPendingPause();
+        DismissSelectionBadge();
+        ClearPausedMessageScope("manual_hotkey");
         _lastDismissedSourceText = string.Empty;
 
         _isPerformingSyntheticOperation = true;
@@ -278,20 +354,80 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         if (capture is null)
         {
             DiagnosticLog.Info("TriggerManual: capture=null");
-            LastStatusMessage = "未检测到当前输入框中的文本";
+            LastStatusMessage = "未检测到当前选中或输入框中的文本";
             return;
         }
 
-        var outcome = TextClassifier.Classify(capture.Text, isManualTrigger: true, Settings);
-        DiagnosticLog.Info($"TriggerManual: mode={capture.Mode} len={capture.Text.Length} outcome={outcome.ShouldProcess}/{outcome.TaskKind}/{outcome.SkipReason}");
+        var outcome = capture.IsReadOnly
+            ? TextClassifier.ClassifyReadSelection(capture.Text, isManualTrigger: true)
+            : TextClassifier.Classify(capture.Text, isManualTrigger: true, Settings);
+        DiagnosticLog.Info($"TriggerManual: readOnly={capture.IsReadOnly} mode={capture.Mode} len={capture.Text.Length} outcome={outcome.ShouldProcess}/{outcome.TaskKind}/{outcome.SkipReason}");
         if (outcome.ShouldProcess && outcome.TaskKind is TextTaskKind taskKind)
         {
-            PresentAndProcess(capture, taskKind, Settings.DefaultTone, bypassCache: false);
+            PanelState.IsAdvancedExpanded = false;
+            PanelState.ExtraContext = string.Empty;
+            PresentAndProcess(capture, taskKind, Settings.DefaultTone, extraContext: string.Empty, bypassCache: false);
         }
         else
         {
             LastStatusMessage = $"已跳过：{outcome.SkipReason}";
         }
+    }
+
+    private async void HandleMouseSelectionEnded(int mouseX, int mouseY)
+    {
+        if (Settings.SelectionTriggerMode == SelectionTranslateTriggerMode.HotkeyOnly
+            || _isPerformingSyntheticOperation)
+        {
+            return;
+        }
+
+        var capture = await WindowsTextAccessor.Shared.CapturePassiveSelectionFromUiaAsync(Settings, mouseX, mouseY);
+        if (capture is null)
+        {
+            return;
+        }
+
+        var outcome = TextClassifier.ClassifyReadSelection(capture.Text, isManualTrigger: false);
+        DiagnosticLog.Info($"SelectionEnded: proc={capture.ProcessName} len={capture.Text.Length} outcome={outcome.ShouldProcess}/{outcome.TaskKind}/{outcome.SkipReason}");
+        if (!outcome.ShouldProcess || outcome.TaskKind is not TextTaskKind taskKind)
+        {
+            return;
+        }
+
+        if (Settings.SelectionTriggerMode == SelectionTranslateTriggerMode.MiniIcon)
+        {
+            _pendingBadgeCapture = capture;
+            _pendingBadgeTaskKind = taskKind;
+            _selectionBadgeWindow?.ShowNearPhysicalPoint(mouseX, mouseY);
+        }
+        else if (Settings.SelectionTriggerMode == SelectionTranslateTriggerMode.DirectPopup)
+        {
+            PanelState.IsAdvancedExpanded = false;
+            PanelState.ExtraContext = string.Empty;
+            PresentAndProcess(capture, taskKind, Settings.DefaultTone, extraContext: string.Empty, bypassCache: false);
+        }
+    }
+
+    private void OnSelectionBadgeClicked()
+    {
+        var capture = _pendingBadgeCapture;
+        var taskKind = _pendingBadgeTaskKind;
+        _pendingBadgeCapture = null;
+        if (capture is null)
+        {
+            return;
+        }
+
+        PanelState.IsAdvancedExpanded = false;
+        PanelState.ExtraContext = string.Empty;
+        PresentAndProcess(capture, taskKind, Settings.DefaultTone, extraContext: string.Empty, bypassCache: false);
+    }
+
+    public void DismissSelectionBadge()
+    {
+        _pendingBadgeCapture = null;
+        _selectionBadgeWindow?.HideBadge();
     }
 
     private async void TriggerFromPause()
@@ -311,7 +447,23 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         var capture = await WindowsTextAccessor.Shared.CapturePassiveFromUiaAsync(Settings);
         if (capture is null)
         {
+            // If currently paused and the input box became empty (e.g. user cleared/deleted draft) or switched, clear pause
+            if (_pausedInputScope is not null)
+            {
+                await CheckAndInvalidatePauseScopeAsync();
+            }
             return;
+        }
+
+        // Check per-message pause scope
+        if (_pausedInputScope is { } paused)
+        {
+            if (IsSameConversationScope(paused, capture.TargetHwnd, capture.WindowTitle, capture.ElementSignature))
+            {
+                DiagnosticLog.Info("TriggerFromPause suppressed: current message is paused");
+                return;
+            }
+            ClearPausedMessageScope("conversation_changed");
         }
 
         var trimmed = capture.Text.Trim();
@@ -337,7 +489,9 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
             return;
         }
 
-        PresentAndProcess(capture, taskKind, Settings.DefaultTone, bypassCache: false);
+        PanelState.IsAdvancedExpanded = false;
+        PanelState.ExtraContext = string.Empty;
+        PresentAndProcess(capture, taskKind, Settings.DefaultTone, extraContext: string.Empty, bypassCache: false);
     }
 
     // MARK: - Panel Actions
@@ -352,7 +506,7 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         {
             return;
         }
-        PresentAndProcess(_currentCapture, PanelState.TaskKind, tone, bypassCache: false);
+        PresentAndProcess(_currentCapture, PanelState.TaskKind, tone, PanelState.ExtraContext, bypassCache: false);
     }
 
     public void Regenerate()
@@ -361,7 +515,186 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         {
             return;
         }
-        PresentAndProcess(_currentCapture, PanelState.TaskKind, PanelState.SelectedTone, bypassCache: true);
+        PresentAndProcess(_currentCapture, PanelState.TaskKind, PanelState.SelectedTone, PanelState.ExtraContext, bypassCache: true);
+    }
+
+    public void ApplyExtraContext(string extraContext)
+    {
+        if (_currentCapture is null)
+        {
+            return;
+        }
+        PanelState.ExtraContext = extraContext ?? string.Empty;
+        PresentAndProcess(_currentCapture, PanelState.TaskKind, PanelState.SelectedTone, PanelState.ExtraContext, bypassCache: true);
+    }
+
+    public void RestoreTargetFocus()
+    {
+        if (_currentCapture is { TargetHwnd: var hwnd } && hwnd != IntPtr.Zero)
+        {
+            NativeMethods.SetForegroundWindow(hwnd);
+        }
+    }
+
+    public void PauseCurrentMessageAutoTranslate()
+    {
+        if (_currentCapture is null || _currentCapture.IsReadOnly)
+        {
+            DismissPanel(recordDismissed: false);
+            return;
+        }
+
+        var hwnd = _currentCapture.TargetHwnd;
+        var title = string.IsNullOrEmpty(_currentCapture.WindowTitle)
+            ? WindowsTextAccessor.GetWindowTitle(hwnd)
+            : _currentCapture.WindowTitle;
+        var sig = _currentCapture.ElementSignature;
+
+        _pausedInputScope = new PausedInputScope(hwnd, title, sig);
+        OnPropertyChanged(nameof(IsCurrentMessagePaused));
+        LastStatusMessage = $"当前消息已暂停自动翻译（写完按 {Settings.HotkeyPreset.ShortLabel()}）";
+        DiagnosticLog.Info($"Paused current message: hwnd={hwnd} title='{title}' sig='{sig}'");
+        DismissPanel(recordDismissed: false);
+    }
+
+    public void ResumeCurrentMessageAutoTranslate()
+    {
+        ClearPausedMessageScope("manual_resume");
+        LastStatusMessage = "已恢复自动翻译";
+    }
+
+    private void ClearPausedMessageScope(string reason)
+    {
+        if (_pausedInputScope is null)
+        {
+            return;
+        }
+        _pausedInputScope = null;
+        CancelPauseRecheck();
+        OnPropertyChanged(nameof(IsCurrentMessagePaused));
+        DiagnosticLog.Info($"Cleared per-message pause: reason={reason}");
+    }
+
+    private void SchedulePauseScopeRecheck()
+    {
+        if (_pausedInputScope is null)
+        {
+            return;
+        }
+        CancelPauseRecheck();
+        var cts = new CancellationTokenSource();
+        _pauseRecheckCts = cts;
+        _ = RecheckPauseScopeDelayedAsync(cts);
+    }
+
+    private async Task RecheckPauseScopeDelayedAsync(CancellationTokenSource cts)
+    {
+        try
+        {
+            await Task.Delay(220, cts.Token);
+            if (!cts.IsCancellationRequested && _pausedInputScope is not null)
+            {
+                await CheckAndInvalidatePauseScopeAsync();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by newer click/Enter
+        }
+    }
+
+    private async Task CheckAndInvalidatePauseScopeAsync()
+    {
+        var paused = _pausedInputScope;
+        if (paused is null)
+        {
+            return;
+        }
+
+        var snapshot = await WindowsTextAccessor.Shared.InspectCurrentInputStateAsync();
+        if (snapshot is null)
+        {
+            return;
+        }
+
+        if (snapshot.IsEmpty)
+        {
+            ClearPausedMessageScope("input_cleared_or_sent");
+            LastStatusMessage = "就绪";
+            return;
+        }
+
+        if (!IsSameConversationScope(paused, snapshot.TargetHwnd, snapshot.WindowTitle, snapshot.ElementSignature))
+        {
+            ClearPausedMessageScope("window_or_conversation_switched");
+            LastStatusMessage = "就绪";
+        }
+    }
+
+    private static bool IsSameConversationScope(
+        PausedInputScope paused,
+        IntPtr hwnd,
+        string windowTitle,
+        string elementSignature)
+    {
+        if (hwnd != paused.TargetHwnd)
+        {
+            return false;
+        }
+        if (!string.IsNullOrEmpty(paused.WindowTitle)
+            && !string.IsNullOrEmpty(windowTitle)
+            && !string.Equals(paused.WindowTitle, windowTitle, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        if (!string.IsNullOrEmpty(paused.ElementSignature)
+            && !string.IsNullOrEmpty(elementSignature)
+            && !string.Equals(paused.ElementSignature, elementSignature, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        return true;
+    }
+
+    private void CancelPauseRecheck()
+    {
+        if (_pauseRecheckCts is not null)
+        {
+            try
+            {
+                _pauseRecheckCts.Cancel();
+                _pauseRecheckCts.Dispose();
+            }
+            catch { }
+            _pauseRecheckCts = null;
+        }
+    }
+
+    public void QuoteCurrentSourceAsReplyContext()
+    {
+        var source = PanelState.SourceText.Trim();
+        if (string.IsNullOrEmpty(source))
+        {
+            return;
+        }
+        _quotedReplyContext = PromptBuilder.Compact(source, 1_200);
+        _quotedReplyContextAt = DateTime.UtcNow;
+        LastStatusMessage = "已引用为回复上下文（下次输入自动带入）";
+        OnPropertyChanged(nameof(ActiveQuotedReplyContext));
+        DismissPanel(recordDismissed: false);
+    }
+
+    public void ClearQuotedReplyContext(bool regenerateIfWriting = false)
+    {
+        _quotedReplyContext = string.Empty;
+        _quotedReplyContextAt = DateTime.MinValue;
+        PanelState.QuotedReplyContext = string.Empty;
+        OnPropertyChanged(nameof(ActiveQuotedReplyContext));
+
+        if (regenerateIfWriting && PanelState.IsVisible && !PanelState.IsReadOnly && _currentCapture is not null)
+        {
+            PresentAndProcess(_currentCapture, PanelState.TaskKind, PanelState.SelectedTone, PanelState.ExtraContext, bypassCache: false);
+        }
     }
 
     public async void AcceptSuggestion()
@@ -381,6 +714,15 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
 
         var capture = _currentCapture;
         CancelActiveRequest();
+        PanelState.IsAdvancedExpanded = false;
+        PanelState.ExtraContext = string.Empty;
+        // Consume one-shot quoted reply context once the reply is accepted
+        if (!string.IsNullOrEmpty(_quotedReplyContext))
+        {
+            _quotedReplyContext = string.Empty;
+            PanelState.QuotedReplyContext = string.Empty;
+            OnPropertyChanged(nameof(ActiveQuotedReplyContext));
+        }
         _floatingWindow?.HidePanel();
         PanelState.IsVisible = false;
 
@@ -424,10 +766,18 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         {
             _lastDismissedSourceText = PanelState.SourceText;
         }
+        var wasAdvanced = PanelState.IsAdvancedExpanded;
+        var targetHwnd = _currentCapture?.TargetHwnd ?? IntPtr.Zero;
+        PanelState.IsAdvancedExpanded = false;
+        PanelState.ExtraContext = string.Empty;
         PanelState.IsVisible = false;
         PanelState.IsStreaming = false;
         _floatingWindow?.HidePanel();
         _currentCapture = null;
+        if (wasAdvanced && targetHwnd != IntPtr.Zero)
+        {
+            NativeMethods.SetForegroundWindow(targetHwnd);
+        }
     }
 
     public void OpenSettingsWindow(bool selectAppsTab = false)
@@ -465,14 +815,22 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         CapturedInput capture,
         TextTaskKind taskKind,
         WritingTone tone,
+        string extraContext,
         bool bypassCache)
     {
         CancelActiveRequest();
         _currentCapture = capture;
 
+        var normalizedContext = (extraContext ?? string.Empty).Trim();
+        var activeQuote = capture.IsReadOnly ? string.Empty : ActiveQuotedReplyContext;
+        var combinedContext = BuildCombinedExtraContext(activeQuote, normalizedContext);
+
         PanelState.SourceText = capture.Text;
         PanelState.TaskKind = taskKind;
         PanelState.SelectedTone = tone;
+        PanelState.IsReadOnly = capture.IsReadOnly;
+        PanelState.QuotedReplyContext = activeQuote;
+        PanelState.ExtraContext = extraContext ?? string.Empty;
         PanelState.ErrorMessage = null;
         PanelState.IsNoChangeNeeded = false;
         PanelState.EngineLabel = Settings.ActiveModelLabel;
@@ -487,7 +845,8 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
             Task: taskKind,
             Tone: tone,
             Engine: Settings.EngineKind,
-            Model: Settings.ActiveModelLabel);
+            Model: Settings.ActiveModelLabel,
+            ExtraContext: combinedContext);
 
         if (!bypassCache && _cache.TryGetValue(cacheKey, out var cached))
         {
@@ -511,7 +870,26 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         var cts = new CancellationTokenSource();
         _activeCts = cts;
 
-        _ = ProcessStreamingAsync(cacheKey, textSnapshot, taskKind, tone, settingsSnapshot, capture, cts);
+        _ = ProcessStreamingAsync(cacheKey, textSnapshot, taskKind, tone, combinedContext, settingsSnapshot, capture, cts);
+    }
+
+    private static string BuildCombinedExtraContext(string quotedReplyContext, string manualExtraContext)
+    {
+        var hasQuote = !string.IsNullOrWhiteSpace(quotedReplyContext);
+        var hasManual = !string.IsNullOrWhiteSpace(manualExtraContext);
+        if (!hasQuote && !hasManual)
+        {
+            return string.Empty;
+        }
+        if (hasQuote && !hasManual)
+        {
+            return $"Message I am replying to:\n\"{quotedReplyContext}\"";
+        }
+        if (!hasQuote && hasManual)
+        {
+            return manualExtraContext;
+        }
+        return $"Message I am replying to:\n\"{quotedReplyContext}\"\n\nAdditional user note:\n{manualExtraContext}";
     }
 
     private async Task ProcessStreamingAsync(
@@ -519,6 +897,7 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         string textSnapshot,
         TextTaskKind taskKind,
         WritingTone tone,
+        string extraContext,
         AppSettings settingsSnapshot,
         CapturedInput capture,
         CancellationTokenSource cts)
@@ -530,6 +909,7 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
                 task: taskKind,
                 tone: tone,
                 settings: settingsSnapshot,
+                extraContext: extraContext,
                 onPartial: partial =>
                 {
                     if (cts.IsCancellationRequested)
@@ -619,10 +999,17 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
             state: PanelState,
             onAccept: AcceptSuggestion,
             onDismiss: () => DismissPanel(recordDismissed: true),
+            onPauseCurrentMessage: PauseCurrentMessageAutoTranslate,
             onCopy: CopySuggestion,
             onRegenerate: Regenerate,
             onSelectTone: SwitchTone,
+            onApplyExtraContext: ApplyExtraContext,
+            onRestoreTargetFocus: RestoreTargetFocus,
+            onQuoteAsReplyContext: QuoteCurrentSourceAsReplyContext,
+            onClearQuotedReplyContext: () => ClearQuotedReplyContext(regenerateIfWriting: true),
             onOpenSettings: () => OpenSettingsWindow());
+
+        _selectionBadgeWindow = new SelectionBadgeWindow(OnSelectionBadgeClicked);
     }
 
     private void RegisterHotkey()
@@ -635,14 +1022,26 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
     {
         _inputMonitor.ShouldMonitorAutoTrigger = () =>
             Settings.AutoTriggerEnabled && !_isPerformingSyntheticOperation;
+        _inputMonitor.ShouldMonitorSelectionTrigger = () =>
+            Settings.SelectionTriggerMode != SelectionTranslateTriggerMode.HotkeyOnly && !_isPerformingSyntheticOperation;
         _inputMonitor.PauseDelayProvider = () => Settings.PauseDelaySec;
         _inputMonitor.IsPanelVisible = () => PanelState.IsVisible;
         _inputMonitor.IsPanelVisibleAndReadyToAccept = () => PanelState.CanAccept;
+        _inputMonitor.IsPanelReadOnly = () => PanelState.IsReadOnly;
+        _inputMonitor.IsEditingAdvancedPrompt = () => PanelState.IsVisible && PanelState.IsAdvancedExpanded;
         _inputMonitor.IsPointInsidePanel = (x, y) => _floatingWindow?.ContainsPhysicalPoint(x, y) == true;
+        _inputMonitor.IsPointInsideBadge = (x, y) => _selectionBadgeWindow?.ContainsPhysicalPoint(x, y) == true;
+        _inputMonitor.OnMouseSelectionEnded = HandleMouseSelectionEnded;
+        _inputMonitor.OnDismissSelectionBadge = DismissSelectionBadge;
         _inputMonitor.UseFallbackHotkeyHook = () => !HotkeyRegisteredViaWin32;
         _inputMonitor.HotkeyPresetProvider = () => Settings.HotkeyPreset;
         _inputMonitor.OnFallbackHotkeyTriggered = TriggerManual;
         _inputMonitor.OnPauseTriggered = TriggerFromPause;
+        _inputMonitor.OnForegroundAppChanged = () =>
+        {
+            ClearPausedMessageScope("foreground_app_changed");
+        };
+        _inputMonitor.OnPotentialMessageSubmitOrSwitch = SchedulePauseScopeRecheck;
         _inputMonitor.OnUserActivityChanged = () =>
         {
             if (PanelState.IsVisible && !_isPerformingSyntheticOperation)
@@ -677,6 +1076,7 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         _inputMonitor.Dispose();
         _hotkeyManager.Dispose();
         _llmService.Dispose();
+        _selectionBadgeWindow?.Close();
         _floatingWindow?.Close();
         _settingsWindow?.Close();
     }

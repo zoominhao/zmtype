@@ -70,12 +70,14 @@ public actor LLMService {
         task: TextTaskKind,
         tone: WritingTone,
         settings: AppSettings,
+        extraContext: String? = nil,
         onPartial: (@Sendable (String) -> Void)? = nil
     ) async throws -> LLMProcessResult {
         let start = Date()
-        let prompt = PromptBuilder.build(text: text, task: task, tone: tone, settings: settings)
+        let prompt = PromptBuilder.build(text: text, task: task, tone: tone, settings: settings, extraContext: extraContext)
         let rawOutput: String
 
+        let temp = (task == .translateZhToEn || task == .translateEnToZh) ? 0.1 : 0.2
         switch settings.engineKind {
         case .openAICompatible:
             let credential = settings.openAIAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -89,7 +91,7 @@ public actor LLMService {
                 requireAuth: true,
                 model: model.isEmpty ? "gpt-4o-mini" : model,
                 prompt: prompt,
-                temperature: task == .translateZhToEn ? 0.1 : 0.2,
+                temperature: temp,
                 onPartial: onPartial
             )
 
@@ -104,7 +106,7 @@ public actor LLMService {
                 authCredential: credential,
                 model: model.isEmpty ? "claude-sonnet-4-5" : model,
                 prompt: prompt,
-                temperature: task == .translateZhToEn ? 0.1 : 0.2,
+                temperature: temp,
                 onPartial: onPartial
             )
 
@@ -120,7 +122,7 @@ public actor LLMService {
                 requireAuth: false,
                 model: model.isEmpty ? "qwen2.5:7b" : model,
                 prompt: prompt,
-                temperature: task == .translateZhToEn ? 0.1 : 0.2,
+                temperature: temp,
                 onPartial: onPartial
             )
         }

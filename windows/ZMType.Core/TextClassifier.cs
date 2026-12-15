@@ -85,6 +85,63 @@ public static class TextClassifier
             : ClassificationOutcome.Skip("too_short_en");
     }
 
+    /// <summary>
+    /// Classifies read-only selected text (from chat history, web pages, emails, docs).
+    /// English words (1-2) become concise word explanations; English sentences become En -> Zh translation.
+    /// </summary>
+    public static ClassificationOutcome ClassifyReadSelection(
+        string rawText,
+        bool isManualTrigger)
+    {
+        var trimmed = (rawText ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return ClassificationOutcome.Skip("empty");
+        }
+
+        var maxLen = isManualTrigger ? MaxManualTextLength : 3_000;
+        if (trimmed.Length > maxLen)
+        {
+            return ClassificationOutcome.Skip("too_long");
+        }
+
+        if (LooksLikePureUrlOrPath(trimmed))
+        {
+            return ClassificationOutcome.Skip("url_or_path");
+        }
+
+        if (LooksLikeNumbersOrSymbolsOnly(trimmed))
+        {
+            return ClassificationOutcome.Skip("symbols_only");
+        }
+
+        if (!isManualTrigger && LooksLikeCodeSnippet(trimmed))
+        {
+            return ClassificationOutcome.Skip("code_like");
+        }
+
+        var zhCount = ChineseCharacterCount(trimmed);
+        var enWords = EnglishWordCount(trimmed);
+
+        // Predominantly English selection -> translate or explain in Chinese
+        if (enWords > 0 && (zhCount == 0 || enWords >= zhCount))
+        {
+            if (enWords <= 2 && trimmed.Length <= 42 && !trimmed.Contains('\n') && !trimmed.Contains('\r'))
+            {
+                return ClassificationOutcome.Process(TextTaskKind.ExplainWordEnToZh);
+            }
+            return ClassificationOutcome.Process(TextTaskKind.TranslateEnToZh);
+        }
+
+        // Manual hotkey on Chinese read-only selection -> translate Zh -> En for quick reference
+        if (isManualTrigger && zhCount > 0)
+        {
+            return ClassificationOutcome.Process(TextTaskKind.TranslateZhToEn);
+        }
+
+        return ClassificationOutcome.Skip("no_foreign_text");
+    }
+
     public static int ChineseCharacterCount(string text)
     {
         var count = 0;

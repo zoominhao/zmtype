@@ -16,20 +16,31 @@ enum KeyInterceptDecision {
 final class FocusInputMonitor {
     var onPauseTriggered: (() -> Void)?
     var onUserActivityChanged: (() -> Void)?
+    var onForegroundAppChanged: (() -> Void)?
+    var onPotentialMessageSubmitOrSwitch: (() -> Void)?
     var onPanelKeyDecision: ((KeyInterceptDecision) -> Void)?
+    var onMouseSelectionEnded: ((CGPoint) -> Void)?
+    var onDismissSelectionBadge: (() -> Void)?
     var isPanelVisibleAndReadyToAccept: (() -> Bool)?
     var isPanelVisible: (() -> Bool)?
+    var isPanelReadOnly: (() -> Bool)?
+    var isEditingAdvancedPrompt: (() -> Bool)?
+    var isPointInsideBadge: ((CGPoint) -> Bool)?
     var shouldMonitorAutoTrigger: (() -> Bool)?
+    var shouldMonitorSelectionTrigger: (() -> Bool)?
     var pauseDelayProvider: (() -> Double)?
 
     private var workspaceObserver: NSObjectProtocol?
     private var axObserver: AXObserver?
     private var observedPID: pid_t = 0
     private var debounceWorkItem: DispatchWorkItem?
+    private var selectionWorkItem: DispatchWorkItem?
 
     private var eventTap: CFMachPort?
     private var eventTapSource: CFRunLoopSource?
     private var fallbackGlobalMonitor: Any?
+    private var mouseGlobalMonitor: Any?
+    private var mouseDownLocation: CGPoint?
 
     func start() {
         stop()
@@ -43,6 +54,7 @@ final class FocusInputMonitor {
                 return
             }
             Task { @MainActor [weak self] in
+                self?.onForegroundAppChanged?()
                 self?.attachAXObserver(to: app)
             }
         }
@@ -52,11 +64,14 @@ final class FocusInputMonitor {
         }
 
         installKeyTapIfPossible()
+        installMouseSelectionMonitor()
     }
 
     func stop() {
         debounceWorkItem?.cancel()
         debounceWorkItem = nil
+        selectionWorkItem?.cancel()
+        selectionWorkItem = nil
 
         if let workspaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
@@ -65,6 +80,7 @@ final class FocusInputMonitor {
 
         detachAXObserver()
         uninstallKeyTap()
+        uninstallMouseSelectionMonitor()
     }
 
     /// Re-attempts installing the CGEventTap and AXObserver after Accessibility permission is granted.
@@ -81,6 +97,62 @@ final class FocusInputMonitor {
     func cancelPendingPause() {
         debounceWorkItem?.cancel()
         debounceWorkItem = nil
+        selectionWorkItem?.cancel()
+        selectionWorkItem = nil
+    }
+
+    private func installMouseSelectionMonitor() {
+        uninstallMouseSelectionMonitor()
+        mouseGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .scrollWheel]) { [weak self] nsEvent in
+            let loc = NSEvent.mouseLocation
+            let type = nsEvent.type
+            let clickCount = nsEvent.clickCount
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch type {
+                case .leftMouseDown:
+                    self.mouseDownLocation = loc
+                    if self.isPointInsideBadge?(loc) != true {
+                        self.onDismissSelectionBadge?()
+                    }
+                case .leftMouseUp:
+                    let down = self.mouseDownLocation
+                    self.mouseDownLocation = nil
+                    self.onPotentialMessageSubmitOrSwitch?()
+                    guard self.shouldMonitorSelectionTrigger?() == true else { return }
+                    let dragged: Bool
+                    if let down {
+                        let dx = loc.x - down.x
+                        let dy = loc.y - down.y
+                        dragged = (dx * dx + dy * dy) >= 64
+                    } else {
+                        dragged = false
+                    }
+                    if dragged || clickCount >= 2 {
+                        self.selectionWorkItem?.cancel()
+                        let work = DispatchWorkItem { [weak self] in
+                            Task { @MainActor [weak self] in
+                                self?.onMouseSelectionEnded?(loc)
+                            }
+                        }
+                        self.selectionWorkItem = work
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: work)
+                    }
+                case .scrollWheel:
+                    self.onDismissSelectionBadge?()
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    private func uninstallMouseSelectionMonitor() {
+        if let mouseGlobalMonitor {
+            NSEvent.removeMonitor(mouseGlobalMonitor)
+            self.mouseGlobalMonitor = nil
+        }
+        mouseDownLocation = nil
     }
 
     // MARK: - AXObserver
@@ -131,6 +203,7 @@ final class FocusInputMonitor {
     private func handleAXNotification(_ name: String) {
         if name == (kAXFocusedUIElementChangedNotification as String) {
             cancelPendingPause()
+            onPotentialMessageSubmitOrSwitch?()
             onUserActivityChanged?()
             return
         }
@@ -278,6 +351,25 @@ final class FocusInputMonitor {
             return .dismissPanel
         }
 
+        // When user is typing/pasting context inside the floating panel's Advanced prompt box,
+        // pass keys through (except Tab which accepts when ready) without dismissing the popup.
+        if isEditingAdvancedPrompt?() == true {
+            if !isAutorepeat && !hasModifiers && !flags.contains(.maskShift) && keyCode == 48 {
+                if isPanelVisibleAndReadyToAccept?() == true {
+                    return .acceptSuggestion
+                }
+            }
+            return .passThrough
+        }
+
+        // In read-only selection translation mode, never intercept Tab or Enter.
+        if isPanelReadOnly?() == true {
+            if flags.contains(.maskCommand) || flags.contains(.maskControl) || flags.contains(.maskAlternate) {
+                return .passThrough
+            }
+            return .userTypedWhilePanelVisible
+        }
+
         // Tab (48) or Return (36) without Shift/Cmd/Ctrl/Opt accepts suggestion if ready
         if !isAutorepeat && !hasModifiers && !flags.contains(.maskShift) && (keyCode == 48 || keyCode == 36) {
             if isPanelVisibleAndReadyToAccept?() == true {
@@ -295,6 +387,7 @@ final class FocusInputMonitor {
     }
 
     private func handlePassiveTypingKey(keyCode: Int64, flags: CGEventFlags) {
+        onDismissSelectionBadge?()
         // Ignore pure command/control shortcuts except Cmd+V (paste)
         if flags.contains(.maskCommand) && keyCode != 9 {
             return
@@ -302,7 +395,13 @@ final class FocusInputMonitor {
         if flags.contains(.maskControl) {
             return
         }
-        // Ignore Escape, Return (message likely sent!), arrow navigation keys
+        // Plain Return (36 / 76 without Shift) likely sent a chat message -> notify pause scope check
+        if (keyCode == 36 || keyCode == 76) && !flags.contains(.maskShift) {
+            cancelPendingPause()
+            onPotentialMessageSubmitOrSwitch?()
+            return
+        }
+        // Ignore Escape, Shift+Return, arrow navigation keys
         let ignoredKeyCodes: Set<Int64> = [36, 53, 76, 123, 124, 125, 126]
         if ignoredKeyCodes.contains(keyCode) {
             cancelPendingPause()

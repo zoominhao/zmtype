@@ -8,7 +8,8 @@ public static class PromptBuilder
         string text,
         TextTaskKind task,
         WritingTone tone,
-        AppSettings settings)
+        AppSettings settings,
+        string? extraContext = null)
     {
         var lines = new List<string>();
 
@@ -33,6 +34,22 @@ public static class PromptBuilder
                 lines.Add("- Keep edits minimal if the sentence is already natural and fits the target tone.");
                 lines.Add("- Preserve inline code, URLs, @mentions, #channels, file paths, numbers, emojis, and line breaks.");
                 break;
+
+            case TextTaskKind.TranslateEnToZh:
+                lines.Add("You are an expert English-to-Chinese translator.");
+                lines.Add("Translate the user's selected text into natural, accurate, idiomatic Simplified Chinese.");
+                lines.Add("Rules:");
+                lines.Add("- Output ONLY the Simplified Chinese translation. No quotes, labels, markdown fences, or extra commentary.");
+                lines.Add("- Preserve inline code, URLs, @mentions, #channels, product/technical terms where appropriate, numbers, emojis, and line breaks.");
+                break;
+
+            case TextTaskKind.ExplainWordEnToZh:
+                lines.Add("You are a concise English-to-Chinese dictionary assistant for workplace reading.");
+                lines.Add("Explain the selected English word or short phrase in clear Simplified Chinese.");
+                lines.Add("Output format (compact, 2-3 short lines, no markdown fences):");
+                lines.Add("Line 1: <word/phrase>  [<part of speech>] <core Chinese meanings>");
+                lines.Add("Line 2: 常见语境：<one short sentence explaining typical workplace/conversational nuance or collocation>");
+                break;
         }
 
         var profile = (settings.UserProfileContext ?? string.Empty).Trim();
@@ -45,6 +62,13 @@ public static class PromptBuilder
         if (!string.IsNullOrEmpty(glossary))
         {
             lines.Add($"Glossary / proper nouns (keep exact spelling and meaning):\n{Compact(glossary, 1_000)}");
+        }
+
+        var extra = (extraContext ?? string.Empty).Trim();
+        if (!string.IsNullOrEmpty(extra))
+        {
+            var outputLangHint = task.IsReadMode() ? "final Chinese result" : "final English text";
+            lines.Add($"Conversation context / extra instructions from the user for THIS message (use this to make the translation more accurate and context-appropriate, while still outputting ONLY the {outputLangHint}):\n{Compact(extra, 2_000)}");
         }
 
         return new LlmPromptPair(string.Join("\n", lines), text);

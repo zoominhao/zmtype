@@ -582,6 +582,33 @@ struct SettingsView: View {
                 }
             }
 
+            Section("划词翻译（只读内容英译中 / 单词释义）") {
+                Picker("鼠标划词触发方式", selection: Binding(
+                    get: { coordinator.settings.selectionTriggerMode },
+                    set: {
+                        coordinator.settings.selectionTriggerMode = $0
+                        coordinator.saveSettings()
+                    }
+                )) {
+                    ForEach(SelectionTranslateTriggerMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+
+                Toggle("仅在「启用应用」中响应鼠标划词（取消勾选则全应用生效）", isOn: Binding(
+                    get: { coordinator.settings.selectionOnlyInEnabledApps },
+                    set: {
+                        coordinator.settings.selectionOnlyInEnabledApps = $0
+                        coordinator.saveSettings()
+                    }
+                ))
+                .disabled(coordinator.settings.selectionTriggerMode == .hotkeyOnly)
+
+                Text("在 Slack 聊天记录、网页、邮件等只读区域划选英文即可翻译，点浮窗内「引用为回复上下文」可在下一次中文回复时自动带入语境。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("翻译与润色偏好") {
                 Picker("默认英文语气", selection: Binding(
                     get: { coordinator.settings.defaultTone },

@@ -63,6 +63,57 @@ struct MenuBarView: View {
                 )
             }
 
+            if coordinator.isCurrentMessagePaused {
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("⏸ 当前消息已暂停自动翻译")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.orange)
+                        Text("发送/切会话/切应用后自动恢复，或按快捷键呼出")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("恢复") {
+                        coordinator.resumeCurrentMessageAutoTranslate()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.orange.opacity(0.10))
+                )
+            }
+
+            if !coordinator.activeQuotedReplyContext.isEmpty {
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("❝ 已引用回复上下文（下次输入自动带入）")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.teal)
+                        Text(PromptBuilder.compact(coordinator.activeQuotedReplyContext.replacingOccurrences(of: "\n", with: " "), maxChars: 42))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button("清除") {
+                        coordinator.clearQuotedReplyContext()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.teal.opacity(0.10))
+                )
+            }
+
             Divider()
 
             // Auto trigger toggle

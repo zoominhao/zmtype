@@ -51,19 +51,36 @@ internal sealed class WindowsInputMonitor : IDisposable
 
     public Action? OnPauseTriggered { get; set; }
     public Action? OnUserActivityChanged { get; set; }
+    public Action? OnForegroundAppChanged { get; set; }
+    public Action? OnPotentialMessageSubmitOrSwitch { get; set; }
     public Action<KeyInterceptDecision>? OnPanelKeyDecision { get; set; }
     public Action? OnFallbackHotkeyTriggered { get; set; }
+    public Action<int, int>? OnMouseSelectionEnded { get; set; }
+    public Action? OnDismissSelectionBadge { get; set; }
     public Func<bool>? IsPanelVisible { get; set; }
     public Func<bool>? IsPanelVisibleAndReadyToAccept { get; set; }
+    public Func<bool>? IsPanelReadOnly { get; set; }
+    public Func<bool>? IsEditingAdvancedPrompt { get; set; }
     public Func<bool>? ShouldMonitorAutoTrigger { get; set; }
+    public Func<bool>? ShouldMonitorSelectionTrigger { get; set; }
     public Func<double>? PauseDelayProvider { get; set; }
     public Func<int, int, bool>? IsPointInsidePanel { get; set; }
+    public Func<int, int, bool>? IsPointInsideBadge { get; set; }
     public Func<bool>? UseFallbackHotkeyHook { get; set; }
     public Func<HotkeyPreset>? HotkeyPresetProvider { get; set; }
 
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _debounceTimer;
+    private readonly DispatcherTimer _selectionCheckTimer;
     private readonly int _ownProcessId = Environment.ProcessId;
+
+    private NativeMethods.POINT _mouseDownPt;
+    private bool _mouseDownTracking;
+    private bool _mouseDownInsideOwnUi;
+    private DateTime _lastClickUpAt = DateTime.MinValue;
+    private NativeMethods.POINT _lastClickUpPt;
+    private int _consecutiveClicks;
+    private (int X, int Y) _pendingSelectionUpPt;
 
     private static readonly HashSet<string> IgnoredOverlayProcesses = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -95,6 +112,11 @@ internal sealed class WindowsInputMonitor : IDisposable
         _dispatcher = dispatcher;
         _debounceTimer = new DispatcherTimer(DispatcherPriority.Normal, dispatcher);
         _debounceTimer.Tick += OnDebounceTick;
+        _selectionCheckTimer = new DispatcherTimer(DispatcherPriority.Normal, dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(140)
+        };
+        _selectionCheckTimer.Tick += OnSelectionCheckTick;
     }
 
     public void Start()
@@ -159,11 +181,22 @@ internal sealed class WindowsInputMonitor : IDisposable
         if (_dispatcher.CheckAccess())
         {
             _debounceTimer.Stop();
+            _selectionCheckTimer.Stop();
         }
         else
         {
-            _dispatcher.BeginInvoke(() => _debounceTimer.Stop());
+            _dispatcher.BeginInvoke(() =>
+            {
+                _debounceTimer.Stop();
+                _selectionCheckTimer.Stop();
+            });
         }
+    }
+
+    private void OnSelectionCheckTick(object? sender, EventArgs e)
+    {
+        _selectionCheckTimer.Stop();
+        OnMouseSelectionEnded?.Invoke(_pendingSelectionUpPt.X, _pendingSelectionUpPt.Y);
     }
 
     private void SchedulePauseCheck()
@@ -238,7 +271,7 @@ internal sealed class WindowsInputMonitor : IDisposable
                 return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
 
             default:
-                _dispatcher.BeginInvoke(() => HandlePassiveTypingKey(vk, ctrlDown, altDown, winDown));
+                _dispatcher.BeginInvoke(() => HandlePassiveTypingKey(vk, ctrlDown, altDown, shiftDown, winDown));
                 return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
         }
     }
@@ -252,19 +285,77 @@ internal sealed class WindowsInputMonitor : IDisposable
                 || msg == NativeMethods.WM_RBUTTONDOWN
                 || msg == NativeMethods.WM_MBUTTONDOWN)
             {
-                if (IsPanelVisible?.Invoke() == true)
+                var info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+                var insidePanel = IsPointInsidePanel?.Invoke(info.pt.X, info.pt.Y) == true;
+                var insideBadge = IsPointInsideBadge?.Invoke(info.pt.X, info.pt.Y) == true;
+
+                if (msg == NativeMethods.WM_LBUTTONDOWN)
                 {
-                    var info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
-                    var insidePanel = IsPointInsidePanel?.Invoke(info.pt.X, info.pt.Y) == true;
-                    if (!insidePanel)
+                    _mouseDownPt = info.pt;
+                    _mouseDownInsideOwnUi = insidePanel || insideBadge;
+                    _mouseDownTracking = !_mouseDownInsideOwnUi;
+                }
+
+                if (!insideBadge)
+                {
+                    _dispatcher.BeginInvoke(() => OnDismissSelectionBadge?.Invoke());
+                }
+
+                if (IsPanelVisible?.Invoke() == true && !insidePanel)
+                {
+                    _dispatcher.BeginInvoke(() =>
                     {
+                        CancelPendingPause();
+                        OnUserActivityChanged?.Invoke();
+                    });
+                }
+            }
+            else if (msg == NativeMethods.WM_LBUTTONUP)
+            {
+                var info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+                if (_mouseDownTracking && !_mouseDownInsideOwnUi)
+                {
+                    _mouseDownTracking = false;
+                    var dx = info.pt.X - _mouseDownPt.X;
+                    var dy = info.pt.Y - _mouseDownPt.Y;
+                    var dragDistSq = (dx * dx) + (dy * dy);
+
+                    var now = DateTime.UtcNow;
+                    var nearLast = Math.Abs(info.pt.X - _lastClickUpPt.X) <= 8
+                        && Math.Abs(info.pt.Y - _lastClickUpPt.Y) <= 8
+                        && (now - _lastClickUpAt).TotalMilliseconds <= 450;
+
+                    _consecutiveClicks = nearLast ? _consecutiveClicks + 1 : 1;
+                    _lastClickUpAt = now;
+                    _lastClickUpPt = info.pt;
+
+                    var isDragSelection = dragDistSq >= 64; // >= 8px drag
+                    var isMultiClickSelection = _consecutiveClicks >= 2;
+
+                    // Any click inside the target app might be clicking "Send" or switching to another conversation/channel
+                    _dispatcher.BeginInvoke(() => OnPotentialMessageSubmitOrSwitch?.Invoke());
+
+                    if ((isDragSelection || isMultiClickSelection)
+                        && ShouldMonitorSelectionTrigger?.Invoke() == true)
+                    {
+                        var upX = info.pt.X;
+                        var upY = info.pt.Y;
                         _dispatcher.BeginInvoke(() =>
                         {
-                            CancelPendingPause();
-                            OnUserActivityChanged?.Invoke();
+                            _pendingSelectionUpPt = (upX, upY);
+                            _selectionCheckTimer.Stop();
+                            _selectionCheckTimer.Start();
                         });
                     }
                 }
+                else
+                {
+                    _mouseDownTracking = false;
+                }
+            }
+            else if (msg == NativeMethods.WM_MOUSEWHEEL)
+            {
+                _dispatcher.BeginInvoke(() => OnDismissSelectionBadge?.Invoke());
             }
         }
         return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
@@ -313,6 +404,7 @@ internal sealed class WindowsInputMonitor : IDisposable
         _dispatcher.BeginInvoke(() =>
         {
             CancelPendingPause();
+            OnForegroundAppChanged?.Invoke();
             OnUserActivityChanged?.Invoke();
         });
     }
@@ -343,6 +435,24 @@ internal sealed class WindowsInputMonitor : IDisposable
             return KeyInterceptDecision.DismissPanel;
         }
 
+        // When user is typing/pasting context inside the floating panel's Advanced prompt box,
+        // pass all other keys straight through to the textbox without dismissing the popup.
+        if (IsEditingAdvancedPrompt?.Invoke() == true)
+        {
+            return KeyInterceptDecision.PassThrough;
+        }
+
+        // In read-only selection translation mode, never intercept Tab or Enter;
+        // let keys pass through and dismiss only if the user starts typing normally.
+        if (IsPanelReadOnly?.Invoke() == true)
+        {
+            if (ctrlDown || altDown || winDown)
+            {
+                return KeyInterceptDecision.PassThrough;
+            }
+            return KeyInterceptDecision.UserTypedWhilePanelVisible;
+        }
+
         // Guard against rapid key auto-repeat on Tab/Enter right after we accepted/dismissed
         var isRapidRepeat = vk == _lastConsumedKey && (DateTime.UtcNow - _lastConsumedAt).TotalMilliseconds < 250;
 
@@ -364,8 +474,10 @@ internal sealed class WindowsInputMonitor : IDisposable
         return KeyInterceptDecision.UserTypedWhilePanelVisible;
     }
 
-    private void HandlePassiveTypingKey(uint vk, bool ctrlDown, bool altDown, bool winDown)
+    private void HandlePassiveTypingKey(uint vk, bool ctrlDown, bool altDown, bool shiftDown, bool winDown)
     {
+        OnDismissSelectionBadge?.Invoke();
+
         if (PureModifierKeys.Contains(vk))
         {
             return;
@@ -381,7 +493,15 @@ internal sealed class WindowsInputMonitor : IDisposable
             return;
         }
 
-        // Ignore Escape, Enter (message likely sent!), and navigation keys
+        // Plain Enter likely sent a chat message -> notify coordinator so any per-message pause checks if box cleared
+        if (vk == NativeMethods.VK_RETURN && !shiftDown)
+        {
+            CancelPendingPause();
+            OnPotentialMessageSubmitOrSwitch?.Invoke();
+            return;
+        }
+
+        // Ignore Escape, Shift+Enter, and navigation keys
         if (IgnoredPassiveKeyCodes.Contains(vk))
         {
             CancelPendingPause();

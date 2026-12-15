@@ -15,7 +15,8 @@ public enum PromptBuilder {
         text: String,
         task: TextTaskKind,
         tone: WritingTone,
-        settings: AppSettings
+        settings: AppSettings,
+        extraContext: String? = nil
     ) -> LLMPromptPair {
         var lines: [String] = []
 
@@ -37,6 +38,20 @@ public enum PromptBuilder {
             lines.append("- Output ONLY the polished English text. No quotes, labels, markdown fences, or explanations.")
             lines.append("- Keep edits minimal if the sentence is already natural and fits the target tone.")
             lines.append("- Preserve inline code, URLs, @mentions, #channels, file paths, numbers, emojis, and line breaks.")
+
+        case .translateEnToZh:
+            lines.append("You are an expert English-to-Chinese translator.")
+            lines.append("Translate the user's selected text into natural, accurate, idiomatic Simplified Chinese.")
+            lines.append("Rules:")
+            lines.append("- Output ONLY the Simplified Chinese translation. No quotes, labels, markdown fences, or extra commentary.")
+            lines.append("- Preserve inline code, URLs, @mentions, #channels, product/technical terms where appropriate, numbers, emojis, and line breaks.")
+
+        case .explainWordEnToZh:
+            lines.append("You are a concise English-to-Chinese dictionary assistant for workplace reading.")
+            lines.append("Explain the selected English word or short phrase in clear Simplified Chinese.")
+            lines.append("Output format (compact, 2-3 short lines, no markdown fences):")
+            lines.append("Line 1: <word/phrase>  [<part of speech>] <core Chinese meanings>")
+            lines.append("Line 2: 常见语境：<one short sentence explaining typical workplace/conversational nuance or collocation>")
         }
 
         let profile = settings.userProfileContext.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -47,6 +62,12 @@ public enum PromptBuilder {
         let glossary = settings.globalGlossary.trimmingCharacters(in: .whitespacesAndNewlines)
         if !glossary.isEmpty {
             lines.append("Glossary / proper nouns (keep exact spelling and meaning):\n\(compact(glossary, maxChars: 1_000))")
+        }
+
+        let extra = (extraContext ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !extra.isEmpty {
+            let outputLangHint = task.isReadMode ? "final Chinese result" : "final English text"
+            lines.append("Conversation context / extra instructions from the user for THIS message (use this to make the translation more accurate and context-appropriate, while still outputting ONLY the \(outputLangHint)):\n\(compact(extra, maxChars: 2_000))")
         }
 
         return LLMPromptPair(

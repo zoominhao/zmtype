@@ -64,6 +64,10 @@ public partial class SettingsWindow : Window
         DefaultToneComboBox.ItemsSource = Enum.GetValues<WritingTone>()
             .Select(t => new ComboOption<WritingTone>(t, t.DisplayName()))
             .ToList();
+
+        SelectionModeComboBox.ItemsSource = Enum.GetValues<SelectionTranslateTriggerMode>()
+            .Select(m => new ComboOption<SelectionTranslateTriggerMode>(m, m.DisplayName()))
+            .ToList();
     }
 
     public void RefreshFromSettings()
@@ -103,6 +107,9 @@ public partial class SettingsWindow : Window
             PauseDelayValueText.Text = $"{s.PauseDelaySec:0.0} 秒";
 
             SelectComboByValue(DefaultToneComboBox, s.DefaultTone);
+            SelectComboByValue(SelectionModeComboBox, s.SelectionTriggerMode);
+            SelectionOnlyInEnabledAppsCheckBox.IsChecked = s.SelectionOnlyInEnabledApps;
+            SelectionOnlyInEnabledAppsCheckBox.IsEnabled = s.SelectionTriggerMode != SelectionTranslateTriggerMode.HotkeyOnly;
             AutoPolishEnglishCheckBox.IsChecked = s.AutoPolishEnglish;
             MinZhValueText.Text = s.MinChineseCharsForAutoTranslate.ToString();
             MinEnValueText.Text = s.MinEnglishWordsForAutoPolish.ToString();
@@ -458,7 +465,19 @@ public partial class SettingsWindow : Window
         _coordinator.Settings.AutoTriggerEnabled = AutoTriggerCheckBox.IsChecked == true;
         _coordinator.Settings.AutoPolishEnglish = AutoPolishEnglishCheckBox.IsChecked == true;
         _coordinator.Settings.PreferPasteReplacement = PreferPasteCheckBox.IsChecked == true;
+        _coordinator.Settings.SelectionOnlyInEnabledApps = SelectionOnlyInEnabledAppsCheckBox.IsChecked == true;
         PauseDelaySlider.IsEnabled = _coordinator.Settings.AutoTriggerEnabled;
+        _coordinator.SaveSettings();
+    }
+
+    private void OnSelectionModeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoading || SelectionModeComboBox.SelectedItem is not ComboOption<SelectionTranslateTriggerMode> opt)
+        {
+            return;
+        }
+        _coordinator.Settings.SelectionTriggerMode = opt.Value;
+        SelectionOnlyInEnabledAppsCheckBox.IsEnabled = opt.Value != SelectionTranslateTriggerMode.HotkeyOnly;
         _coordinator.SaveSettings();
     }
 

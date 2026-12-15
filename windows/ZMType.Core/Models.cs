@@ -89,7 +89,9 @@ public static class WritingToneExtensions
 public enum TextTaskKind
 {
     TranslateZhToEn,
-    PolishEn
+    PolishEn,
+    TranslateEnToZh,
+    ExplainWordEnToZh
 }
 
 public static class TextTaskKindExtensions
@@ -98,7 +100,39 @@ public static class TextTaskKindExtensions
     {
         TextTaskKind.TranslateZhToEn => "中 → 英",
         TextTaskKind.PolishEn => "英文润色",
+        TextTaskKind.TranslateEnToZh => "英 → 中",
+        TextTaskKind.ExplainWordEnToZh => "词义解析",
         _ => kind.ToString()
+    };
+
+    public static bool IsReadMode(this TextTaskKind kind) =>
+        kind is TextTaskKind.TranslateEnToZh or TextTaskKind.ExplainWordEnToZh;
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum SelectionTranslateTriggerMode
+{
+    HotkeyOnly,
+    MiniIcon,
+    DirectPopup
+}
+
+public static class SelectionTranslateTriggerModeExtensions
+{
+    public static string DisplayName(this SelectionTranslateTriggerMode mode) => mode switch
+    {
+        SelectionTranslateTriggerMode.HotkeyOnly => "仅全局快捷键触发（不自动弹划词浮窗）",
+        SelectionTranslateTriggerMode.MiniIcon => "划词后显示迷你角标 ✦，点击翻译（推荐）",
+        SelectionTranslateTriggerMode.DirectPopup => "划词后直接弹出翻译浮窗",
+        _ => mode.ToString()
+    };
+
+    public static string ShortLabel(this SelectionTranslateTriggerMode mode) => mode switch
+    {
+        SelectionTranslateTriggerMode.HotkeyOnly => "仅快捷键",
+        SelectionTranslateTriggerMode.MiniIcon => "迷你角标",
+        SelectionTranslateTriggerMode.DirectPopup => "直接浮窗",
+        _ => mode.ToString()
     };
 }
 
@@ -257,6 +291,8 @@ public sealed class AppSettings
     public bool AutoPolishEnglish { get; set; } = true;
     public int MinEnglishWordsForAutoPolish { get; set; } = 3;
     public int MinChineseCharsForAutoTranslate { get; set; } = 2;
+    public SelectionTranslateTriggerMode SelectionTriggerMode { get; set; } = SelectionTranslateTriggerMode.MiniIcon;
+    public bool SelectionOnlyInEnabledApps { get; set; } = true;
 
     // Context & opt-in app allowlist
     public string GlobalGlossary { get; set; } = string.Empty;
@@ -537,6 +573,8 @@ public sealed class AppSettings
         AutoPolishEnglish = AutoPolishEnglish,
         MinEnglishWordsForAutoPolish = MinEnglishWordsForAutoPolish,
         MinChineseCharsForAutoTranslate = MinChineseCharsForAutoTranslate,
+        SelectionTriggerMode = SelectionTriggerMode,
+        SelectionOnlyInEnabledApps = SelectionOnlyInEnabledApps,
         GlobalGlossary = GlobalGlossary,
         UserProfileContext = UserProfileContext,
         EnabledProcessNames = [.. EnabledProcessNames],

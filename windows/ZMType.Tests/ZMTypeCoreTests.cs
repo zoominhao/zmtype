@@ -71,8 +71,44 @@ public sealed class ZMTypeCoreTests
     }
 
     [Fact]
-    public void PromptBuilderIncludesGlossaryAndSanitizesOutput()
+    public void ClassifyReadSelectionDistinguishesWordSentenceAndChinese()
     {
+        Assert.Equal(
+            ClassificationOutcome.Process(TextTaskKind.ExplainWordEnToZh),
+            TextClassifier.ClassifyReadSelection("idempotent", isManualTrigger: false));
+
+        Assert.Equal(
+            ClassificationOutcome.Process(TextTaskKind.ExplainWordEnToZh),
+            TextClassifier.ClassifyReadSelection("trade-off analysis", isManualTrigger: false));
+
+        Assert.Equal(
+            ClassificationOutcome.Process(TextTaskKind.TranslateEnToZh),
+            TextClassifier.ClassifyReadSelection("Are we still on track for the Friday release build?", isManualTrigger: false));
+
+        Assert.Equal(
+            ClassificationOutcome.Skip("no_foreign_text"),
+            TextClassifier.ClassifyReadSelection("明天下午三点开会同步进度", isManualTrigger: false));
+
+        Assert.Equal(
+            ClassificationOutcome.Process(TextTaskKind.TranslateZhToEn),
+            TextClassifier.ClassifyReadSelection("明天下午三点开会同步进度", isManualTrigger: true));
+
+        Assert.Equal(
+            ClassificationOutcome.Skip("code_like"),
+            TextClassifier.ClassifyReadSelection("if (a == b) { return c(); }", isManualTrigger: false));
+    }
+
+    [Fact]
+    public void PromptBuilderIncludesGlossaryExtraContextAndSanitizesOutput()
+    {
+        var defaultSettings = new AppSettings();
+        var normalPair = PromptBuilder.Build(
+            "帮我看下这个问题",
+            TextTaskKind.TranslateZhToEn,
+            WritingTone.Casual,
+            defaultSettings);
+        Assert.DoesNotContain("Conversation context / extra instructions", normalPair.SystemPrompt);
+
         var settings = new AppSettings
         {
             GlobalGlossary = "CI = Continuous Integration / PR = Pull Request",
@@ -83,11 +119,14 @@ public sealed class ZMTypeCoreTests
             "请帮我检查一下 CI 上的 PR 测试结果",
             TextTaskKind.TranslateZhToEn,
             WritingTone.Professional,
-            settings);
+            settings,
+            extraContext: "The teammate just asked: Did the Friday release build pass?");
 
         Assert.Contains("CI = Continuous Integration", pair.SystemPrompt);
         Assert.Contains("Software engineer", pair.SystemPrompt);
         Assert.Contains("professional", pair.SystemPrompt);
+        Assert.Contains("Conversation context / extra instructions", pair.SystemPrompt);
+        Assert.Contains("Did the Friday release build pass?", pair.SystemPrompt);
 
         Assert.Equal(
             "Please check the CI test.",

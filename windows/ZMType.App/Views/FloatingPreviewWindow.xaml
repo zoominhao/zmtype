@@ -7,10 +7,9 @@
         Topmost="True"
         ShowInTaskbar="False"
         ShowActivated="False"
-        Focusable="False"
         ResizeMode="NoResize"
         SizeToContent="Height"
-        Width="454"
+        Width="460"
         FontFamily="Segoe UI Variable, Microsoft YaHei UI, Segoe UI">
     <Window.Resources>
         <Style x:Key="TonePillButtonStyle" TargetType="Button">
@@ -150,12 +149,13 @@
         </Border.Effect>
 
         <StackPanel Margin="13,11,13,11">
-            <!-- Header: Task badge + Tone pills + Latency + Close -->
+            <!-- Header: Task badge + Tone pills + Latency + Pause + Close -->
             <Grid Margin="0,0,0,9">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
@@ -174,8 +174,9 @@
                                Foreground="White"/>
                 </Border>
 
-                <!-- Tone switcher capsule -->
-                <Border Grid.Column="1"
+                <!-- Tone switcher capsule (Write mode only) -->
+                <Border x:Name="ToneSwitcherBorder"
+                        Grid.Column="1"
                         CornerRadius="12"
                         Background="#F1F5F9"
                         Padding="2"
@@ -196,7 +197,18 @@
                            Margin="6,0,6,0"
                            Visibility="Collapsed"/>
 
-                <Button Grid.Column="4"
+                <Button x:Name="PauseMessageButton"
+                        Grid.Column="4"
+                        Content="⏸"
+                        ToolTip="暂停当前消息自动翻译（发完清空 / 切会话 / 切应用后自动恢复，写完可按快捷键呼出）"
+                        Style="{StaticResource GhostIconButtonStyle}"
+                        Width="22"
+                        Height="22"
+                        FontSize="10.5"
+                        Margin="0,0,3,0"
+                        Click="OnPauseCurrentMessageClick"/>
+
+                <Button Grid.Column="5"
                         Content="✕"
                         ToolTip="关闭 (Esc)"
                         Style="{StaticResource GhostIconButtonStyle}"
@@ -205,6 +217,38 @@
                         FontSize="10.5"
                         Click="OnDismissClick"/>
             </Grid>
+
+            <!-- Quoted Reply Context Banner (Write mode when quoting a read message) -->
+            <Border x:Name="QuotedContextBanner"
+                    Visibility="Collapsed"
+                    Background="#F0FDFA"
+                    BorderBrush="#99F6E4"
+                    BorderThickness="1"
+                    CornerRadius="7"
+                    Padding="8,5"
+                    Margin="0,0,0,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="QuotedContextPreviewText"
+                               Grid.Column="0"
+                               FontSize="11"
+                               Foreground="#0F766E"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center"/>
+                    <Button Grid.Column="1"
+                            Content="✕"
+                            ToolTip="清除引用的回复上下文并重新翻译"
+                            Style="{StaticResource GhostIconButtonStyle}"
+                            Width="18"
+                            Height="18"
+                            FontSize="9.5"
+                            Margin="6,0,0,0"
+                            Click="OnClearQuotedContextClick"/>
+                </Grid>
+            </Border>
 
             <!-- Error Panel -->
             <StackPanel x:Name="ErrorPanel" Visibility="Collapsed" Margin="0,2,0,2">
@@ -259,10 +303,68 @@
                     </StackPanel>
                 </ScrollViewer>
 
+                <!-- Expandable Advanced Prompt Area (per-message conversation context) -->
+                <StackPanel x:Name="AdvancedPanel"
+                            Visibility="Collapsed"
+                            Margin="0,9,0,0">
+                    <Border Background="#F8FAFC"
+                            BorderBrush="#CBD5E1"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="8,7">
+                        <StackPanel>
+                            <Grid>
+                                <TextBox x:Name="AdvancedPromptBox"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         MinHeight="46"
+                                         MaxHeight="88"
+                                         VerticalScrollBarVisibility="Auto"
+                                         BorderThickness="0"
+                                         Background="Transparent"
+                                         FontSize="12.5"
+                                         Foreground="#0F172A"
+                                         TextChanged="OnAdvancedPromptTextChanged"
+                                         PreviewKeyDown="OnAdvancedPromptKeyDown"/>
+                                <TextBlock x:Name="AdvancedPlaceholderText"
+                                           Text="补充语境或提示词（如粘贴对方刚才说的话），按 Enter 重新翻译…"
+                                           FontSize="12"
+                                           Foreground="#94A3B8"
+                                           TextWrapping="Wrap"
+                                           IsHitTestVisible="False"
+                                           Margin="3,1,3,0"/>
+                            </Grid>
+
+                            <Grid Margin="0,6,0,0">
+                                <TextBlock Text="Enter 重新翻译 · Shift+Enter 换行 · Tab 替换"
+                                           FontSize="10.5"
+                                           Foreground="#94A3B8"
+                                           VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button x:Name="ClearAdvancedButton"
+                                            Content="清空"
+                                            Style="{StaticResource SecondarySmallButtonStyle}"
+                                            Padding="7,2.5"
+                                            FontSize="11"
+                                            Margin="0,0,5,0"
+                                            Visibility="Collapsed"
+                                            Click="OnClearAdvancedClick"/>
+                                    <Button x:Name="ApplyAdvancedButton"
+                                            Content="重新翻译"
+                                            Style="{StaticResource PrimarySmallButtonStyle}"
+                                            Padding="9,2.5"
+                                            FontSize="11"
+                                            Click="OnApplyAdvancedClick"/>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
                 <!-- Divider -->
                 <Border Height="1" Background="#E2E8F0" Margin="0,10,0,8"/>
 
-                <!-- Footer: Key hints + actions -->
+                <!-- Footer: Key hints + Advanced toggle + actions -->
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -270,19 +372,38 @@
                     </Grid.ColumnDefinitions>
 
                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Border Style="{StaticResource KeyCapBorderStyle}">
-                            <TextBlock Text="Tab" FontSize="10" FontWeight="SemiBold" Foreground="#475569"/>
-                        </Border>
-                        <TextBlock Text="/" FontSize="10.5" Foreground="#94A3B8" Margin="3,0" VerticalAlignment="Center"/>
-                        <Border Style="{StaticResource KeyCapBorderStyle}">
-                            <TextBlock Text="⏎" FontSize="10" FontWeight="SemiBold" Foreground="#475569"/>
-                        </Border>
-                        <TextBlock Text="替换" FontSize="11" Foreground="#64748B" Margin="4,0,5,0" VerticalAlignment="Center"/>
-                        <TextBlock Text="·" FontSize="11" Foreground="#CBD5E1" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                        <Button x:Name="AdvancedToggleButton"
+                                Content="▸ Advanced"
+                                ToolTip="展开补充上下文或额外提示词（如粘贴对方刚才说的话）"
+                                Style="{StaticResource TonePillButtonStyle}"
+                                Padding="6,2.5"
+                                Margin="0,0,6,0"
+                                FontSize="11"
+                                Background="#F1F5F9"
+                                Foreground="#475569"
+                                Click="OnToggleAdvancedClick"/>
+
+                        <StackPanel x:Name="WriteKeyHintPanel" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Style="{StaticResource KeyCapBorderStyle}">
+                                <TextBlock Text="Tab" FontSize="10" FontWeight="SemiBold" Foreground="#475569"/>
+                            </Border>
+                            <TextBlock Text="/" FontSize="10.5" Foreground="#94A3B8" Margin="3,0" VerticalAlignment="Center"/>
+                            <Border Style="{StaticResource KeyCapBorderStyle}">
+                                <TextBlock Text="⏎" FontSize="10" FontWeight="SemiBold" Foreground="#475569"/>
+                            </Border>
+                            <TextBlock Text="替换" FontSize="11" Foreground="#64748B" Margin="4,0,4,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="·" FontSize="11" Foreground="#CBD5E1" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                        </StackPanel>
                         <Border Style="{StaticResource KeyCapBorderStyle}">
                             <TextBlock Text="Esc" FontSize="10" FontWeight="SemiBold" Foreground="#475569"/>
                         </Border>
-                        <TextBlock Text="关闭" FontSize="11" Foreground="#64748B" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="ReadEscHintText"
+                                   Text="关闭"
+                                   FontSize="11"
+                                   Foreground="#64748B"
+                                   Margin="4,0,0,0"
+                                   VerticalAlignment="Center"
+                                   Visibility="Collapsed"/>
                     </StackPanel>
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -306,6 +427,13 @@
                                     Style="{StaticResource GhostIconButtonStyle}"
                                     Margin="0,0,6,0"
                                     Click="OnCopyClick"/>
+                            <Button x:Name="QuoteContextButton"
+                                    Content="引用为回复上下文"
+                                    ToolTip="将原文暂存为下次写回复时的对话语境"
+                                    Style="{StaticResource PrimarySmallButtonStyle}"
+                                    Background="#0D9488"
+                                    Visibility="Collapsed"
+                                    Click="OnQuoteContextClick"/>
                             <Button x:Name="ReplaceButton"
                                     Content="替换"
                                     Style="{StaticResource PrimarySmallButtonStyle}"

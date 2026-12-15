@@ -22,7 +22,16 @@ internal sealed record CapturedInput(
     IntPtr TargetHwnd,
     string? ProcessName,
     int ProcessId,
-    Rect? AnchorPhysicalRect);
+    Rect? AnchorPhysicalRect,
+    bool IsReadOnly = false,
+    string WindowTitle = "",
+    string ElementSignature = "");
+
+internal sealed record FocusedInputSnapshot(
+    IntPtr TargetHwnd,
+    string WindowTitle,
+    string ElementSignature,
+    bool IsEmpty);
 
 /// <summary>
 /// Reads and replaces text in the focused Windows input box using UI Automation first,
@@ -71,7 +80,89 @@ internal sealed class WindowsTextAccessor
     }
 
     /// <summary>
+    /// Lightweight snapshot of the current foreground input box to detect whether a paused message
+    /// was sent/cleared or the user switched to another conversation/tab/window.
+    /// </summary>
+    public async Task<FocusedInputSnapshot?> InspectCurrentInputStateAsync()
+    {
+        var fgHwnd = NativeMethods.GetForegroundWindow();
+        if (fgHwnd == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        NativeMethods.GetWindowThreadProcessId(fgHwnd, out var pidUint);
+        if ((int)pidUint == Environment.ProcessId)
+        {
+            return null;
+        }
+
+        var winTitle = GetWindowTitle(fgHwnd);
+        var task = Task.Run(() =>
+        {
+            try
+            {
+                var rawFocused = AutomationElement.FocusedElement;
+                var editable = rawFocused is not null ? ResolveEditableElement(rawFocused) : null;
+                var sig = BuildElementSignature(editable ?? rawFocused);
+                var isEmpty = false;
+                if (editable is not null)
+                {
+                    isEmpty = !TryReadFullText(editable, 32, out var txt) || string.IsNullOrWhiteSpace(txt);
+                }
+                return new FocusedInputSnapshot(fgHwnd, winTitle, sig, isEmpty);
+            }
+            catch
+            {
+                return new FocusedInputSnapshot(fgHwnd, winTitle, string.Empty, false);
+            }
+        });
+
+        var done = await Task.WhenAny(task, Task.Delay(500)).ConfigureAwait(false);
+        return done == task ? await task.ConfigureAwait(false) : new FocusedInputSnapshot(fgHwnd, winTitle, string.Empty, false);
+    }
+
+    /// <summary>
+    /// Passive read-only selection capture using UI Automation only (never touches clipboard).
+    /// Used after mouse drag / double-click selection for MiniIcon or DirectPopup translation.
+    /// </summary>
+    public async Task<CapturedInput?> CapturePassiveSelectionFromUiaAsync(
+        AppSettings settings,
+        int mouseX,
+        int mouseY)
+    {
+        if (settings.SelectionTriggerMode == SelectionTranslateTriggerMode.HotkeyOnly)
+        {
+            return null;
+        }
+
+        var fgHwnd = NativeMethods.GetForegroundWindow();
+        if (fgHwnd == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        var threadId = NativeMethods.GetWindowThreadProcessId(fgHwnd, out var pidUint);
+        var pid = (int)pidUint;
+        if (pid == Environment.ProcessId)
+        {
+            return null;
+        }
+
+        var processName = TryGetProcessName(pid);
+        if (settings.SelectionOnlyInEnabledApps && !settings.IsProcessEnabledForAutoTrigger(processName))
+        {
+            return null;
+        }
+
+        var task = Task.Run(() => CapturePassiveSelectionInternal(fgHwnd, threadId, pid, processName, mouseX, mouseY));
+        var completed = await Task.WhenAny(task, Task.Delay(900)).ConfigureAwait(false);
+        return completed == task ? await task.ConfigureAwait(false) : null;
+    }
+
+    /// <summary>
     /// Manual hotkey read: tries UI Automation first, then safely falls back to lossless clipboard copy.
+    /// Automatically detects editable write-mode vs read-only selection mode.
     /// </summary>
     public async Task<CapturedInput?> CaptureForManualTriggerAsync(AppSettings settings)
     {
@@ -95,7 +186,7 @@ internal sealed class WindowsTextAccessor
         var uiaDone = await Task.WhenAny(uiaTask, Task.Delay(1200)).ConfigureAwait(false);
         var uiaResult = uiaDone == uiaTask
             ? await uiaTask.ConfigureAwait(false)
-            : (IsPassword: false, Capture: (CapturedInput?)null, Focused: (AutomationElement?)null, Anchor: ComputeFallbackAnchorRect(fgHwnd, threadId));
+            : (IsPassword: false, IsEditable: true, Capture: (CapturedInput?)null, Focused: (AutomationElement?)null, Anchor: ComputeFallbackAnchorRect(fgHwnd, threadId));
 
         if (uiaResult.IsPassword)
         {
@@ -110,11 +201,11 @@ internal sealed class WindowsTextAccessor
         // Wait until hotkey modifier keys (Alt/Ctrl/Shift) are released so Ctrl+C isn't mangled into Alt+Ctrl+C
         await WaitForModifiersReleaseAsync().ConfigureAwait(false);
 
-        // Lossless clipboard fallback for Chrome / Slack / Notion / VS Code / WeChat etc.
+        // Lossless clipboard fallback for Chrome / Slack / Notion / VS Code / WeChat / PDF etc.
         var saved = ClipboardBackup.Capture();
         try
         {
-            // 1) Try Ctrl+C first (captures user selection if any)
+            // 1) Try Ctrl+C first (captures user selection in both editable and read-only views)
             var beforeCopy = ClipboardBackup.GetSequenceNumber();
             SendCtrlKeyCombo(NativeMethods.VK_C);
             await Task.Delay(95).ConfigureAwait(false);
@@ -131,11 +222,18 @@ internal sealed class WindowsTextAccessor
                         TargetHwnd: fgHwnd,
                         ProcessName: processName,
                         ProcessId: pid,
-                        AnchorPhysicalRect: uiaResult.Anchor);
+                        AnchorPhysicalRect: uiaResult.Anchor,
+                        IsReadOnly: !uiaResult.IsEditable);
                 }
             }
 
-            // 2) Nothing selected -> Ctrl+A then Ctrl+C to capture entire input box
+            // Never send Ctrl+A in a read-only view (would select the entire webpage or chat window!)
+            if (!uiaResult.IsEditable)
+            {
+                return null;
+            }
+
+            // 2) Editable field with nothing selected -> Ctrl+A then Ctrl+C to capture entire input box
             var beforeSelectAll = ClipboardBackup.GetSequenceNumber();
             SendCtrlKeyCombo(NativeMethods.VK_A);
             await Task.Delay(55).ConfigureAwait(false);
@@ -154,7 +252,8 @@ internal sealed class WindowsTextAccessor
                         TargetHwnd: fgHwnd,
                         ProcessName: processName,
                         ProcessId: pid,
-                        AnchorPhysicalRect: uiaResult.Anchor);
+                        AnchorPhysicalRect: uiaResult.Anchor,
+                        IsReadOnly: false);
                 }
             }
 
@@ -174,11 +273,11 @@ internal sealed class WindowsTextAccessor
         CapturedInput capture,
         bool preferPaste)
     {
-        // Ensure target window is foreground (normally already true because our floating window is WS_EX_NOACTIVATE)
+        // Ensure target window is foreground (needed when user expanded Advanced prompt inside our floating popup)
         if (capture.TargetHwnd != IntPtr.Zero && NativeMethods.GetForegroundWindow() != capture.TargetHwnd)
         {
             NativeMethods.SetForegroundWindow(capture.TargetHwnd);
-            await Task.Delay(70).ConfigureAwait(false);
+            await Task.Delay(110).ConfigureAwait(false);
         }
 
         // Try direct UI Automation ValuePattern replacement for native Win32/WPF full-field captures.
@@ -266,6 +365,8 @@ internal sealed class WindowsTextAccessor
             }
 
             var anchor = ComputeAnchorPhysicalRect(element, fgHwnd, threadId);
+            var winTitle = GetWindowTitle(fgHwnd);
+            var elemSig = BuildElementSignature(element);
 
             // 1) Try selected text via TextPattern
             if (TryReadSelectedText(element, out var selectedText) && !string.IsNullOrWhiteSpace(selectedText))
@@ -278,7 +379,10 @@ internal sealed class WindowsTextAccessor
                     TargetHwnd: fgHwnd,
                     ProcessName: processName,
                     ProcessId: pid,
-                    AnchorPhysicalRect: anchor);
+                    AnchorPhysicalRect: anchor,
+                    IsReadOnly: false,
+                    WindowTitle: winTitle,
+                    ElementSignature: elemSig);
             }
 
             // 2) Try full text via ValuePattern or TextPattern
@@ -293,7 +397,10 @@ internal sealed class WindowsTextAccessor
                     TargetHwnd: fgHwnd,
                     ProcessName: processName,
                     ProcessId: pid,
-                    AnchorPhysicalRect: anchor);
+                    AnchorPhysicalRect: anchor,
+                    IsReadOnly: false,
+                    WindowTitle: winTitle,
+                    ElementSignature: elemSig);
             }
 
             DiagnosticLog.Info($"CapturePassive: empty text in editable type={element.Current.ControlType.ProgrammaticName} proc={processName}");
@@ -306,7 +413,100 @@ internal sealed class WindowsTextAccessor
         return null;
     }
 
-    private static (bool IsPassword, CapturedInput? Capture, AutomationElement? Focused, Rect? Anchor)
+    private static CapturedInput? CapturePassiveSelectionInternal(
+        IntPtr fgHwnd,
+        uint threadId,
+        int pid,
+        string? processName,
+        int mouseX,
+        int mouseY)
+    {
+        try
+        {
+            AutomationElement? pointElement = null;
+            try
+            {
+                pointElement = AutomationElement.FromPoint(new System.Windows.Point(mouseX, mouseY));
+            }
+            catch
+            {
+                // Ignore transient FromPoint errors
+            }
+
+            if (pointElement is not null)
+            {
+                if (IsPasswordField(pointElement, threadId))
+                {
+                    return null;
+                }
+                // If user is selecting text inside an editable input box, do not show read-only selection badge
+                if (ResolveEditableElement(pointElement) is not null)
+                {
+                    return null;
+                }
+            }
+
+            if (TryReadSelectionWalkingAncestors(pointElement, out var selText, out var selRect, out var selOwner))
+            {
+                var anchor = selRect ?? new Rect(mouseX, mouseY, 12, 22);
+                DiagnosticLog.Info($"CapturePassiveSelection: hit via FromPoint len={selText.Length} proc={processName}");
+                return new CapturedInput(
+                    Text: selText,
+                    Mode: InputCaptureMode.UiaSelection,
+                    Element: selOwner,
+                    TargetHwnd: fgHwnd,
+                    ProcessName: processName,
+                    ProcessId: pid,
+                    AnchorPhysicalRect: anchor,
+                    IsReadOnly: true);
+            }
+
+            // Fallback: check FocusedElement and its TextPattern ancestors (e.g. Chromium/Electron Document)
+            AutomationElement? focused = null;
+            try
+            {
+                focused = AutomationElement.FocusedElement;
+            }
+            catch
+            {
+                // Ignore
+            }
+
+            if (focused is not null)
+            {
+                if (IsPasswordField(focused, threadId))
+                {
+                    return null;
+                }
+                if (ResolveEditableElement(focused) is not null)
+                {
+                    return null;
+                }
+                if (TryReadSelectionWalkingAncestors(focused, out selText, out selRect, out selOwner))
+                {
+                    var anchor = selRect ?? new Rect(mouseX, mouseY, 12, 22);
+                    DiagnosticLog.Info($"CapturePassiveSelection: hit via FocusedElement len={selText.Length} proc={processName}");
+                    return new CapturedInput(
+                        Text: selText,
+                        Mode: InputCaptureMode.UiaSelection,
+                        Element: selOwner,
+                        TargetHwnd: fgHwnd,
+                        ProcessName: processName,
+                        ProcessId: pid,
+                        AnchorPhysicalRect: anchor,
+                        IsReadOnly: true);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Info($"CapturePassiveSelection exception proc={processName}: {ex.GetType().Name}: {ex.Message}");
+        }
+
+        return null;
+    }
+
+    private static (bool IsPassword, bool IsEditable, CapturedInput? Capture, AutomationElement? Focused, Rect? Anchor)
         InspectFocusedElementForManual(
             IntPtr fgHwnd,
             uint threadId,
@@ -318,57 +518,125 @@ internal sealed class WindowsTextAccessor
             var rawFocused = AutomationElement.FocusedElement;
             if (rawFocused is not null && IsPasswordField(rawFocused, threadId))
             {
-                return (true, null, rawFocused, null);
+                return (true, false, null, rawFocused, null);
             }
 
-            var element = rawFocused is not null ? (ResolveEditableElement(rawFocused) ?? rawFocused) : null;
-            if (element is not null && IsPasswordField(element, threadId))
+            var editableElement = rawFocused is not null ? ResolveEditableElement(rawFocused) : null;
+            if (editableElement is not null && IsPasswordField(editableElement, threadId))
             {
-                return (true, null, element, null);
+                return (true, false, null, editableElement, null);
             }
 
-            var anchor = ComputeAnchorPhysicalRect(element, fgHwnd, threadId);
-            if (element is null)
-            {
-                return (false, null, null, anchor);
-            }
+            var isEditable = editableElement is not null;
+            var targetElement = editableElement ?? rawFocused;
+            var anchor = ComputeAnchorPhysicalRect(targetElement, fgHwnd, threadId);
+            var winTitle = GetWindowTitle(fgHwnd);
+            var elemSig = BuildElementSignature(targetElement);
 
-            // 1) Try UIA selection first
-            if (TryReadSelectedText(element, out var selectedText) && !string.IsNullOrWhiteSpace(selectedText))
+            // 1) Try UIA selection first (walk ancestors for read-only Document/Web containers like Slack/Chrome)
+            if (TryReadSelectionWalkingAncestors(targetElement, out var selectedText, out var selRect, out var selOwner)
+                && !string.IsNullOrWhiteSpace(selectedText))
             {
                 var capture = new CapturedInput(
                     Text: selectedText,
                     Mode: InputCaptureMode.UiaSelection,
-                    Element: element,
+                    Element: selOwner ?? targetElement,
                     TargetHwnd: fgHwnd,
                     ProcessName: processName,
                     ProcessId: pid,
-                    AnchorPhysicalRect: anchor);
-                return (false, capture, element, anchor);
+                    AnchorPhysicalRect: selRect ?? anchor,
+                    IsReadOnly: !isEditable,
+                    WindowTitle: winTitle,
+                    ElementSignature: elemSig);
+                return (false, isEditable, capture, targetElement, selRect ?? anchor);
             }
 
             // 2) Try UIA full field if editable
-            if (IsEditableTextElement(element)
-                && TryReadFullText(element, TextClassifier.MaxManualTextLength + 1, out var fullText)
+            if (editableElement is not null
+                && TryReadFullText(editableElement, TextClassifier.MaxManualTextLength + 1, out var fullText)
                 && !string.IsNullOrWhiteSpace(fullText))
             {
                 var capture = new CapturedInput(
                     Text: fullText,
                     Mode: InputCaptureMode.UiaFullField,
-                    Element: element,
+                    Element: editableElement,
                     TargetHwnd: fgHwnd,
                     ProcessName: processName,
                     ProcessId: pid,
-                    AnchorPhysicalRect: anchor);
-                return (false, capture, element, anchor);
+                    AnchorPhysicalRect: anchor,
+                    IsReadOnly: false,
+                    WindowTitle: winTitle,
+                    ElementSignature: elemSig);
+                return (false, true, capture, editableElement, anchor);
             }
 
-            return (false, null, element, anchor);
+            return (false, isEditable, null, targetElement, anchor);
         }
         catch
         {
-            return (false, null, null, ComputeFallbackAnchorRect(fgHwnd, threadId));
+            return (false, true, null, null, ComputeFallbackAnchorRect(fgHwnd, threadId));
         }
+    }
+
+    private static bool TryReadSelectionWalkingAncestors(
+        AutomationElement? start,
+        out string selectedText,
+        out Rect? selectionRect,
+        out AutomationElement? ownerElement)
+    {
+        selectedText = string.Empty;
+        selectionRect = null;
+        ownerElement = null;
+        if (start is null)
+        {
+            return false;
+        }
+
+        var current = start;
+        for (var depth = 0; depth < 12 && current is not null; depth++)
+        {
+            try
+            {
+                if (current.TryGetCurrentPattern(TextPattern.Pattern, out var tpObj) && tpObj is TextPattern tp)
+                {
+                    var ranges = tp.GetSelection();
+                    if (ranges is { Length: > 0 })
+                    {
+                        var text = ranges[0].GetText(TextClassifier.MaxManualTextLength + 1);
+                        if (!string.IsNullOrWhiteSpace(text))
+                        {
+                            selectedText = text;
+                            ownerElement = current;
+                            var rects = ranges[0].GetBoundingRectangles();
+                            if (rects is { Length: > 0 } && IsValidRect(rects[0]))
+                            {
+                                selectionRect = rects[0];
+                            }
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Keep walking up
+            }
+
+            try
+            {
+                if (current.Current.ControlType == ControlType.Window)
+                {
+                    break;
+                }
+                current = TreeWalker.ControlViewWalker.GetParent(current);
+            }
+            catch
+            {
+                break;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -461,6 +729,29 @@ internal sealed class WindowsTextAccessor
         var sb = new System.Text.StringBuilder(128);
         var len = NativeMethods.GetClassName(hwnd, sb, sb.Capacity);
         return len > 0 ? sb.ToString(0, len) : string.Empty;
+    }
+
+    public static string GetWindowTitle(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return string.Empty;
+        var sb = new System.Text.StringBuilder(256);
+        var len = NativeMethods.GetWindowText(hwnd, sb, sb.Capacity);
+        return len > 0 ? sb.ToString(0, len) : string.Empty;
+    }
+
+    private static string BuildElementSignature(AutomationElement? element)
+    {
+        if (element is null) return string.Empty;
+        try
+        {
+            var name = element.Current.Name ?? string.Empty;
+            var autoId = element.Current.AutomationId ?? string.Empty;
+            return $"{autoId}|{name}";
+        }
+        catch
+        {
+            return string.Empty;
+        }
     }
 
     private static bool IsEditableTextElement(AutomationElement element)

@@ -59,6 +59,15 @@ public partial class TrayPopupWindow : Window
         var s = _coordinator.Settings;
         ActiveModelText.Text = s.ActiveModelLabel;
         MissingKeyBanner.Visibility = s.IsActiveEngineConfigured ? Visibility.Collapsed : Visibility.Visible;
+        PausedMessageBanner.Visibility = _coordinator.IsCurrentMessagePaused ? Visibility.Visible : Visibility.Collapsed;
+
+        var quoted = _coordinator.ActiveQuotedReplyContext;
+        QuotedContextBanner.Visibility = !string.IsNullOrWhiteSpace(quoted) ? Visibility.Visible : Visibility.Collapsed;
+        if (!string.IsNullOrWhiteSpace(quoted))
+        {
+            QuotedContextText.Text = PromptBuilder.Compact(quoted.Replace("\r\n", " ").Replace('\n', ' '), 44);
+        }
+
         AutoTriggerCheckBox.IsChecked = s.AutoTriggerEnabled;
         PauseHintText.Text = $"打字停顿 {s.PauseDelaySec:0.0} 秒后自动提示";
         EnabledAppsText.Text = s.EnabledAppsSummary;
@@ -100,6 +109,18 @@ public partial class TrayPopupWindow : Window
     {
         _coordinator.Settings.DefaultTone = tone;
         _coordinator.SaveSettings();
+        RefreshState();
+    }
+
+    private void OnResumePausedMessageClick(object sender, RoutedEventArgs e)
+    {
+        _coordinator.ResumeCurrentMessageAutoTranslate();
+        RefreshState();
+    }
+
+    private void OnClearQuotedContextClick(object sender, RoutedEventArgs e)
+    {
+        _coordinator.ClearQuotedReplyContext();
         RefreshState();
     }
 

@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using ZMType.App.Services;
@@ -13,37 +14,59 @@ public partial class FloatingPreviewWindow : Window
 {
     private static readonly SolidColorBrush TranslateBadgeBrush = new(Color.FromRgb(0x25, 0x63, 0xEB));
     private static readonly SolidColorBrush PolishBadgeBrush = new(Color.FromRgb(0x7C, 0x3A, 0xED));
+    private static readonly SolidColorBrush ReadTranslateBadgeBrush = new(Color.FromRgb(0x0D, 0x94, 0x88));
+    private static readonly SolidColorBrush ExplainWordBadgeBrush = new(Color.FromRgb(0x08, 0x91, 0xB2));
     private static readonly SolidColorBrush ActiveToneBgBrush = new(Color.FromRgb(0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush ActiveToneFgBrush = new(Color.FromRgb(0x0F, 0x17, 0x2A));
     private static readonly SolidColorBrush InactiveToneFgBrush = new(Color.FromRgb(0x64, 0x74, 0x8B));
+    private static readonly SolidColorBrush AdvancedIdleBgBrush = new(Color.FromRgb(0xF1, 0xF5, 0xF9));
+    private static readonly SolidColorBrush AdvancedActiveBgBrush = new(Color.FromRgb(0xEF, 0xF6, 0xFF));
+    private static readonly SolidColorBrush AdvancedActiveFgBrush = new(Color.FromRgb(0x1D, 0x4E, 0xD8));
 
     private readonly FloatingPanelState _state;
     private readonly Action _onAccept;
     private readonly Action _onDismiss;
+    private readonly Action _onPauseCurrentMessage;
     private readonly Action _onCopy;
     private readonly Action _onRegenerate;
     private readonly Action<WritingTone> _onSelectTone;
+    private readonly Action<string> _onApplyExtraContext;
+    private readonly Action _onRestoreTargetFocus;
+    private readonly Action _onQuoteAsReplyContext;
+    private readonly Action _onClearQuotedReplyContext;
     private readonly Action _onOpenSettings;
 
     private IntPtr _hwnd = IntPtr.Zero;
     private Rect? _lastAnchorPhysicalRect;
+    private bool _allowActivation;
+    private bool _syncingPromptBox;
 
     public FloatingPreviewWindow(
         FloatingPanelState state,
         Action onAccept,
         Action onDismiss,
+        Action onPauseCurrentMessage,
         Action onCopy,
         Action onRegenerate,
         Action<WritingTone> onSelectTone,
+        Action<string> onApplyExtraContext,
+        Action onRestoreTargetFocus,
+        Action onQuoteAsReplyContext,
+        Action onClearQuotedReplyContext,
         Action onOpenSettings)
     {
         InitializeComponent();
         _state = state;
         _onAccept = onAccept;
         _onDismiss = onDismiss;
+        _onPauseCurrentMessage = onPauseCurrentMessage;
         _onCopy = onCopy;
         _onRegenerate = onRegenerate;
         _onSelectTone = onSelectTone;
+        _onApplyExtraContext = onApplyExtraContext;
+        _onRestoreTargetFocus = onRestoreTargetFocus;
+        _onQuoteAsReplyContext = onQuoteAsReplyContext;
+        _onClearQuotedReplyContext = onClearQuotedReplyContext;
         _onOpenSettings = onOpenSettings;
 
         _state.PropertyChanged += OnStatePropertyChanged;
@@ -56,12 +79,7 @@ public partial class FloatingPreviewWindow : Window
         var source = (HwndSource)PresentationSource.FromVisual(this);
         _hwnd = source.Handle;
 
-        var exStyle = NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
-        exStyle |= NativeMethods.WS_EX_NOACTIVATE
-            | NativeMethods.WS_EX_TOOLWINDOW
-            | NativeMethods.WS_EX_TOPMOST;
-        NativeMethods.SetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(exStyle));
-
+        ApplyWindowActivationStyle(allowActivation: false);
         source.AddHook(WndProc);
     }
 
@@ -69,15 +87,43 @@ public partial class FloatingPreviewWindow : Window
     {
         if (msg == NativeMethods.WM_MOUSEACTIVATE)
         {
+            if (_allowActivation)
+            {
+                return IntPtr.Zero;
+            }
             handled = true;
             return new IntPtr(NativeMethods.MA_NOACTIVATE);
         }
         return IntPtr.Zero;
     }
 
+    private void ApplyWindowActivationStyle(bool allowActivation)
+    {
+        _allowActivation = allowActivation;
+        if (_hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+        var exStyle = NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+        exStyle |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_TOPMOST;
+        if (allowActivation)
+        {
+            exStyle &= ~NativeMethods.WS_EX_NOACTIVATE;
+        }
+        else
+        {
+            exStyle |= NativeMethods.WS_EX_NOACTIVATE;
+        }
+        NativeMethods.SetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(exStyle));
+    }
+
     public void ShowNear(Rect? anchorPhysicalRect)
     {
         _lastAnchorPhysicalRect = anchorPhysicalRect;
+        if (!_state.IsAdvancedExpanded)
+        {
+            ApplyWindowActivationStyle(allowActivation: false);
+        }
         SyncUiFromState();
 
         if (!IsVisible)
@@ -100,14 +146,18 @@ public partial class FloatingPreviewWindow : Window
         Measure(new System.Windows.Size(Width, double.PositiveInfinity));
         var measuredH = DesiredSize.Height > 0 ? DesiredSize.Height : ActualHeight;
         var panelDipWidth = Width;
-        var panelDipHeight = Math.Clamp(measuredH > 0 ? measuredH : 150, 118, 360);
+        var maxH = _state.IsAdvancedExpanded ? 490 : 360;
+        var panelDipHeight = Math.Clamp(measuredH > 0 ? measuredH : 150, 118, maxH);
 
         var (physX, physY) = ComputePhysicalOrigin(panelDipWidth, panelDipHeight, anchor);
         DiagnosticLog.Info($"FloatingPreview position: phys=({physX},{physY}) dip=({panelDipWidth:0}x{panelDipHeight:0}) hwnd={_hwnd}");
 
         if (_hwnd != IntPtr.Zero)
         {
-            NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+            if (!_allowActivation)
+            {
+                NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+            }
             NativeMethods.SetWindowPos(
                 _hwnd,
                 NativeMethods.HWND_TOPMOST,
@@ -127,6 +177,7 @@ public partial class FloatingPreviewWindow : Window
 
     public void HidePanel()
     {
+        ApplyWindowActivationStyle(allowActivation: false);
         if (IsVisible)
         {
             Hide();
@@ -222,14 +273,30 @@ public partial class FloatingPreviewWindow : Window
     {
         // Task badge
         TaskBadgeText.Text = _state.TaskKind.BadgeLabel();
-        TaskBadgeBorder.Background = _state.TaskKind == TextTaskKind.TranslateZhToEn
-            ? TranslateBadgeBrush
-            : PolishBadgeBrush;
+        TaskBadgeBorder.Background = _state.TaskKind switch
+        {
+            TextTaskKind.TranslateZhToEn => TranslateBadgeBrush,
+            TextTaskKind.PolishEn => PolishBadgeBrush,
+            TextTaskKind.TranslateEnToZh => ReadTranslateBadgeBrush,
+            TextTaskKind.ExplainWordEnToZh => ExplainWordBadgeBrush,
+            _ => TranslateBadgeBrush
+        };
 
-        // Tone pills
+        // Tone pills & per-message pause button (write mode only)
+        ToneSwitcherBorder.Visibility = _state.IsReadOnly ? Visibility.Collapsed : Visibility.Visible;
+        PauseMessageButton.Visibility = _state.IsReadOnly ? Visibility.Collapsed : Visibility.Visible;
         StyleTonePill(ToneCasualButton, _state.SelectedTone == WritingTone.Casual);
         StyleTonePill(ToneProfessionalButton, _state.SelectedTone == WritingTone.Professional);
         StyleTonePill(ToneConciseButton, _state.SelectedTone == WritingTone.Concise);
+
+        // Quoted reply context banner (write mode when a previous read selection was quoted)
+        var hasQuote = !_state.IsReadOnly && !string.IsNullOrWhiteSpace(_state.QuotedReplyContext);
+        QuotedContextBanner.Visibility = hasQuote ? Visibility.Visible : Visibility.Collapsed;
+        if (hasQuote)
+        {
+            var singleLine = _state.QuotedReplyContext.Replace("\r\n", " ").Replace('\n', ' ').Trim();
+            QuotedContextPreviewText.Text = $"❝ 已引用回复上下文：{PromptBuilder.Compact(singleLine, 54)}";
+        }
 
         // Latency
         if (_state.LatencyMs is int ms && !_state.IsStreaming)
@@ -256,9 +323,14 @@ public partial class FloatingPreviewWindow : Window
 
         var waitingFirstToken = string.IsNullOrEmpty(_state.OutputText) && _state.IsStreaming;
         LoadingPanel.Visibility = waitingFirstToken ? Visibility.Visible : Visibility.Collapsed;
-        LoadingText.Text = _state.TaskKind == TextTaskKind.TranslateZhToEn
-            ? "正在翻译为英文…"
-            : "正在润色英文…";
+        LoadingText.Text = _state.TaskKind switch
+        {
+            TextTaskKind.TranslateZhToEn => "正在翻译为英文…",
+            TextTaskKind.PolishEn => "正在润色英文…",
+            TextTaskKind.TranslateEnToZh => "正在翻译为中文…",
+            TextTaskKind.ExplainWordEnToZh => "正在解析词义…",
+            _ => "正在处理…"
+        };
 
         OutputScrollViewer.Visibility = waitingFirstToken ? Visibility.Collapsed : Visibility.Visible;
         OutputTextBlock.Text = _state.OutputText;
@@ -266,10 +338,35 @@ public partial class FloatingPreviewWindow : Window
             ? Visibility.Visible
             : Visibility.Collapsed;
 
+        WriteKeyHintPanel.Visibility = _state.IsReadOnly ? Visibility.Collapsed : Visibility.Visible;
+        ReadEscHintText.Visibility = _state.IsReadOnly ? Visibility.Visible : Visibility.Collapsed;
+
         StreamingSpinnerText.Visibility = _state.IsStreaming ? Visibility.Visible : Visibility.Collapsed;
         ActionButtonsPanel.Visibility = _state.IsStreaming ? Visibility.Collapsed : Visibility.Visible;
-        CopyButton.IsEnabled = _state.CanAccept;
+        CopyButton.IsEnabled = _state.CanCopy;
+        ReplaceButton.Visibility = _state.IsReadOnly ? Visibility.Collapsed : Visibility.Visible;
         ReplaceButton.IsEnabled = _state.CanAccept;
+        QuoteContextButton.Visibility = _state.IsReadOnly ? Visibility.Visible : Visibility.Collapsed;
+        QuoteContextButton.IsEnabled = !string.IsNullOrWhiteSpace(_state.SourceText);
+
+        // Advanced per-message prompt panel
+        AdvancedPanel.Visibility = _state.IsAdvancedExpanded ? Visibility.Visible : Visibility.Collapsed;
+        if (AdvancedPromptBox.Text != _state.ExtraContext && !AdvancedPromptBox.IsKeyboardFocusWithin)
+        {
+            _syncingPromptBox = true;
+            AdvancedPromptBox.Text = _state.ExtraContext;
+            _syncingPromptBox = false;
+        }
+        var hasExtra = !string.IsNullOrWhiteSpace(AdvancedPromptBox.Text);
+        AdvancedPlaceholderText.Visibility = string.IsNullOrEmpty(AdvancedPromptBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        ClearAdvancedButton.Visibility = hasExtra ? Visibility.Visible : Visibility.Collapsed;
+        ApplyAdvancedButton.IsEnabled = !_state.IsStreaming;
+
+        var chevron = _state.IsAdvancedExpanded ? "▾" : "▸";
+        AdvancedToggleButton.Content = hasExtra ? $"{chevron} Advanced ●" : $"{chevron} Advanced";
+        AdvancedToggleButton.Background = (_state.IsAdvancedExpanded || hasExtra) ? AdvancedActiveBgBrush : AdvancedIdleBgBrush;
+        AdvancedToggleButton.Foreground = (_state.IsAdvancedExpanded || hasExtra) ? AdvancedActiveFgBrush : InactiveToneFgBrush;
+        AdvancedToggleButton.FontWeight = (_state.IsAdvancedExpanded || hasExtra) ? FontWeights.SemiBold : FontWeights.Normal;
     }
 
     private static void StyleTonePill(System.Windows.Controls.Button btn, bool active)
@@ -279,6 +376,78 @@ public partial class FloatingPreviewWindow : Window
         btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
     }
 
+    private void OnToggleAdvancedClick(object sender, RoutedEventArgs e)
+    {
+        var expanding = !_state.IsAdvancedExpanded;
+        _state.IsAdvancedExpanded = expanding;
+        ApplyWindowActivationStyle(allowActivation: expanding);
+        SyncUiFromState();
+        ResizeToFit(null);
+
+        if (expanding)
+        {
+            if (_hwnd != IntPtr.Zero)
+            {
+                NativeMethods.SetForegroundWindow(_hwnd);
+            }
+            Activate();
+            Dispatcher.BeginInvoke(() =>
+            {
+                AdvancedPromptBox.Focus();
+                AdvancedPromptBox.CaretIndex = AdvancedPromptBox.Text.Length;
+            });
+        }
+        else
+        {
+            _onRestoreTargetFocus();
+        }
+    }
+
+    private void OnAdvancedPromptTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    {
+        if (_syncingPromptBox) return;
+        _state.ExtraContext = AdvancedPromptBox.Text;
+        AdvancedPlaceholderText.Visibility = string.IsNullOrEmpty(AdvancedPromptBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        ClearAdvancedButton.Visibility = !string.IsNullOrWhiteSpace(AdvancedPromptBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnAdvancedPromptKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            _onDismiss();
+            return;
+        }
+
+        if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
+        {
+            e.Handled = true;
+            _onApplyExtraContext(AdvancedPromptBox.Text);
+            return;
+        }
+
+        if (e.Key == Key.Tab && Keyboard.Modifiers == ModifierKeys.None && _state.CanAccept)
+        {
+            e.Handled = true;
+            _onAccept();
+        }
+    }
+
+    private void OnApplyAdvancedClick(object sender, RoutedEventArgs e) =>
+        _onApplyExtraContext(AdvancedPromptBox.Text);
+
+    private void OnClearAdvancedClick(object sender, RoutedEventArgs e)
+    {
+        _syncingPromptBox = true;
+        AdvancedPromptBox.Text = string.Empty;
+        _syncingPromptBox = false;
+        _onApplyExtraContext(string.Empty);
+    }
+
+    private void OnPauseCurrentMessageClick(object sender, RoutedEventArgs e) => _onPauseCurrentMessage();
+    private void OnQuoteContextClick(object sender, RoutedEventArgs e) => _onQuoteAsReplyContext();
+    private void OnClearQuotedContextClick(object sender, RoutedEventArgs e) => _onClearQuotedReplyContext();
     private void OnToneCasualClick(object sender, RoutedEventArgs e) => _onSelectTone(WritingTone.Casual);
     private void OnToneProfessionalClick(object sender, RoutedEventArgs e) => _onSelectTone(WritingTone.Professional);
     private void OnToneConciseClick(object sender, RoutedEventArgs e) => _onSelectTone(WritingTone.Concise);

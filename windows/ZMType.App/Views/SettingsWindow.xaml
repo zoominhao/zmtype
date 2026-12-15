@@ -575,6 +575,28 @@
 
                         <Border Style="{StaticResource CardBorderStyle}">
                             <StackPanel>
+                                <TextBlock Text="划词翻译（只读内容英译中 / 单词释义）" Style="{StaticResource SectionHeaderStyle}"/>
+
+                                <TextBlock Text="鼠标划词触发方式（全局快捷键全应用始终可用）" Style="{StaticResource FieldLabelStyle}"/>
+                                <ComboBox x:Name="SelectionModeComboBox"
+                                          Padding="8,6"
+                                          FontSize="12.5"
+                                          Margin="0,0,0,10"
+                                          SelectionChanged="OnSelectionModeChanged"/>
+
+                                <CheckBox x:Name="SelectionOnlyInEnabledAppsCheckBox"
+                                          Content="仅在「启用应用」中响应鼠标划词（取消勾选则全应用生效）"
+                                          FontSize="12.5"
+                                          Margin="0,0,0,8"
+                                          Click="OnTriggerPreferenceChanged"/>
+
+                                <TextBlock Text="在 Slack 聊天记录、网页、邮件等只读区域划选英文即可翻译，点浮窗内「引用为回复上下文」可在下一次中文回复时自动带入语境。"
+                                           Style="{StaticResource HintTextStyle}"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel>
                                 <TextBlock Text="翻译与润色偏好" Style="{StaticResource SectionHeaderStyle}"/>
 
                                 <TextBlock Text="默认英文语气" Style="{StaticResource FieldLabelStyle}"/>

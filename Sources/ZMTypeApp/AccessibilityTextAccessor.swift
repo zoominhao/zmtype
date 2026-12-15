@@ -17,6 +17,38 @@ struct CapturedInput {
     let appBundleID: String?
     let appPID: pid_t
     let anchorCocoaRect: CGRect?
+    let isReadOnly: Bool
+    let windowTitle: String
+    let elementSignature: String
+
+    init(
+        text: String,
+        mode: InputCaptureMode,
+        element: AXUIElement?,
+        appBundleID: String?,
+        appPID: pid_t,
+        anchorCocoaRect: CGRect?,
+        isReadOnly: Bool = false,
+        windowTitle: String = "",
+        elementSignature: String = ""
+    ) {
+        self.text = text
+        self.mode = mode
+        self.element = element
+        self.appBundleID = appBundleID
+        self.appPID = appPID
+        self.anchorCocoaRect = anchorCocoaRect
+        self.isReadOnly = isReadOnly
+        self.windowTitle = windowTitle
+        self.elementSignature = elementSignature
+    }
+}
+
+struct FocusedInputSnapshot {
+    let appPID: pid_t
+    let windowTitle: String
+    let elementSignature: String
+    let isEmpty: Bool
 }
 
 @MainActor
@@ -78,6 +110,8 @@ final class AccessibilityTextAccessor {
         }
 
         let anchorRect = computeAnchorCocoaRect(for: element, appPID: frontApp.processIdentifier)
+        let winTitle = focusedWindowTitle(for: frontApp.processIdentifier)
+        let elemSig = elementSignature(for: element)
 
         if let selected = copyStringAttribute(element, kAXSelectedTextAttribute as CFString),
            !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -87,7 +121,10 @@ final class AccessibilityTextAccessor {
                 element: element,
                 appBundleID: bundleID,
                 appPID: frontApp.processIdentifier,
-                anchorCocoaRect: anchorRect
+                anchorCocoaRect: anchorRect,
+                isReadOnly: false,
+                windowTitle: winTitle,
+                elementSignature: elemSig
             )
         }
 
@@ -99,14 +136,96 @@ final class AccessibilityTextAccessor {
                 element: element,
                 appBundleID: bundleID,
                 appPID: frontApp.processIdentifier,
-                anchorCocoaRect: anchorRect
+                anchorCocoaRect: anchorRect,
+                isReadOnly: false,
+                windowTitle: winTitle,
+                elementSignature: elemSig
             )
         }
 
         return nil
     }
 
+    func inspectCurrentInputState() -> FocusedInputSnapshot? {
+        guard isAccessibilityTrusted,
+              let frontApp = NSWorkspace.shared.frontmostApplication,
+              frontApp.bundleIdentifier != "com.zoomin.zmtype" else {
+            return nil
+        }
+        let pid = frontApp.processIdentifier
+        let winTitle = focusedWindowTitle(for: pid)
+        guard let element = focusedAXElement(for: pid) else {
+            return FocusedInputSnapshot(appPID: pid, windowTitle: winTitle, elementSignature: "", isEmpty: false)
+        }
+        let sig = elementSignature(for: element)
+        let isEmpty: Bool
+        if isEditableTextElement(element) {
+            let val = copyStringAttribute(element, kAXValueAttribute as CFString) ?? ""
+            isEmpty = val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        } else {
+            isEmpty = false
+        }
+        return FocusedInputSnapshot(appPID: pid, windowTitle: winTitle, elementSignature: sig, isEmpty: isEmpty)
+    }
+
+    func focusedWindowTitle(for pid: pid_t) -> String {
+        let appElement = AXUIElementCreateApplication(pid)
+        var winRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &winRef) == .success,
+           let winRef {
+            let winEl = winRef as! AXUIElement
+            if let title = copyStringAttribute(winEl, kAXTitleAttribute as CFString) {
+                return title
+            }
+        }
+        return ""
+    }
+
+    private func elementSignature(for element: AXUIElement) -> String {
+        let desc = copyStringAttribute(element, kAXDescriptionAttribute as CFString) ?? ""
+        let title = copyStringAttribute(element, kAXTitleAttribute as CFString) ?? ""
+        let identifier = copyStringAttribute(element, kAXIdentifierAttribute as CFString) ?? ""
+        return "\(identifier)|\(title)|\(desc)"
+    }
+
+    /// Passive read-only selection capture using Accessibility API only (never touches clipboard).
+    func capturePassiveSelectionFromAX(settings: AppSettings) -> CapturedInput? {
+        guard settings.selectionTriggerMode != .hotkeyOnly else { return nil }
+        guard isAccessibilityTrusted else { return nil }
+        guard let frontApp = NSWorkspace.shared.frontmostApplication else { return nil }
+        let bundleID = frontApp.bundleIdentifier
+        if bundleID == "com.zoomin.zmtype" { return nil }
+        if settings.selectionOnlyInEnabledApps && !settings.isBundleEnabledForAutoTrigger(bundleID) {
+            return nil
+        }
+
+        let pid = frontApp.processIdentifier
+        enableManualAccessibility(pid: pid)
+
+        guard let focused = focusedAXElement(for: pid) else { return nil }
+        if isSecureField(focused) || isEditableTextElement(focused) {
+            return nil
+        }
+
+        guard let selected = copySelectedTextWalkingAncestors(focused),
+              !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+
+        let anchorRect = computeAnchorCocoaRect(for: focused, appPID: pid)
+        return CapturedInput(
+            text: selected,
+            mode: .axSelection,
+            element: focused,
+            appBundleID: bundleID,
+            appPID: pid,
+            anchorCocoaRect: anchorRect,
+            isReadOnly: true
+        )
+    }
+
     /// Manual hotkey read: tries AX first, then safely falls back to clipboard (with full save/restore).
+    /// Automatically distinguishes editable write-mode vs read-only selection mode.
     func captureForManualTrigger(settings: AppSettings) async -> CapturedInput? {
         guard isAccessibilityTrusted else { return nil }
         guard let frontApp = NSWorkspace.shared.frontmostApplication else { return nil }
@@ -123,11 +242,12 @@ final class AccessibilityTextAccessor {
             return nil
         }
 
+        let isEditable = focused.map { isEditableTextElement($0) } ?? false
         let anchorRect = computeAnchorCocoaRect(for: focused, appPID: pid)
 
-        // 1) Try AX selection first
+        // 1) Try AX selection first (supports both editable and read-only views)
         if let focused,
-           let selected = copyStringAttribute(focused, kAXSelectedTextAttribute as CFString),
+           let selected = copySelectedTextWalkingAncestors(focused),
            !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return CapturedInput(
                 text: selected,
@@ -135,13 +255,14 @@ final class AccessibilityTextAccessor {
                 element: focused,
                 appBundleID: bundleID,
                 appPID: pid,
-                anchorCocoaRect: anchorRect
+                anchorCocoaRect: anchorRect,
+                isReadOnly: !isEditable
             )
         }
 
         // 2) Try AX full value if editable
         if let focused,
-           isEditableTextElement(focused),
+           isEditable,
            let value = copyStringAttribute(focused, kAXValueAttribute as CFString),
            !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return CapturedInput(
@@ -150,15 +271,16 @@ final class AccessibilityTextAccessor {
                 element: focused,
                 appBundleID: bundleID,
                 appPID: pid,
-                anchorCocoaRect: anchorRect
+                anchorCocoaRect: anchorRect,
+                isReadOnly: false
             )
         }
 
-        // 3) Clipboard fallback for Chrome / Slack / Notion / VS Code / WeChat etc.
+        // 3) Clipboard fallback for Chrome / Slack / Notion / VS Code / WeChat / PDF etc.
         let savedPasteboard = snapshotPasteboard()
         let pb = NSPasteboard.general
 
-        // Try Cmd+C first (captures user selection if any)
+        // Try Cmd+C first (captures user selection in both editable and read-only views)
         let beforeCopy = pb.changeCount
         postKeyCombo(keyCode: 8, flags: .maskCommand) // Cmd+C
         try? await Task.sleep(nanoseconds: 95_000_000)
@@ -173,11 +295,18 @@ final class AccessibilityTextAccessor {
                 element: focused,
                 appBundleID: bundleID,
                 appPID: pid,
-                anchorCocoaRect: anchorRect
+                anchorCocoaRect: anchorRect,
+                isReadOnly: !isEditable
             )
         }
 
-        // Nothing selected -> Cmd+A then Cmd+C to capture entire input box
+        // Never send Cmd+A in a read-only view
+        guard isEditable else {
+            restorePasteboard(savedPasteboard)
+            return nil
+        }
+
+        // Nothing selected in editable field -> Cmd+A then Cmd+C to capture entire input box
         let beforeSelectAllCopy = pb.changeCount
         postKeyCombo(keyCode: 0, flags: .maskCommand) // Cmd+A
         try? await Task.sleep(nanoseconds: 55_000_000)
@@ -194,7 +323,8 @@ final class AccessibilityTextAccessor {
                 element: focused,
                 appBundleID: bundleID,
                 appPID: pid,
-                anchorCocoaRect: anchorRect
+                anchorCocoaRect: anchorRect,
+                isReadOnly: false
             )
         }
 
@@ -330,6 +460,24 @@ final class AccessibilityTextAccessor {
             return true
         }
         return false
+    }
+
+    private func copySelectedTextWalkingAncestors(_ start: AXUIElement) -> String? {
+        var current: AXUIElement? = start
+        for _ in 0..<8 {
+            guard let el = current else { break }
+            if let sel = copyStringAttribute(el, kAXSelectedTextAttribute as CFString),
+               !sel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return sel
+            }
+            var parentRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(el, kAXParentAttribute as CFString, &parentRef) == .success,
+                  let parentRef else {
+                break
+            }
+            current = (parentRef as! AXUIElement)
+        }
+        return nil
     }
 
     private func copyStringAttribute(_ element: AXUIElement, _ attribute: CFString) -> String? {

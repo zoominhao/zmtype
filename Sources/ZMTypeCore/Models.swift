@@ -97,11 +97,15 @@ public enum WritingTone: String, CaseIterable, Codable, Identifiable, Sendable {
 public enum TextTaskKind: String, Codable, Equatable, Sendable {
     case translateZhToEn
     case polishEn
+    case translateEnToZh
+    case explainWordEnToZh
 
     public var badgeLabel: String {
         switch self {
         case .translateZhToEn: return "中 → 英"
         case .polishEn: return "英文润色"
+        case .translateEnToZh: return "英 → 中"
+        case .explainWordEnToZh: return "词义解析"
         }
     }
 
@@ -109,6 +113,36 @@ public enum TextTaskKind: String, Codable, Equatable, Sendable {
         switch self {
         case .translateZhToEn: return "character.book.closed"
         case .polishEn: return "sparkles"
+        case .translateEnToZh: return "globe"
+        case .explainWordEnToZh: return "text.book.closed"
+        }
+    }
+
+    public var isReadMode: Bool {
+        self == .translateEnToZh || self == .explainWordEnToZh
+    }
+}
+
+public enum SelectionTranslateTriggerMode: String, CaseIterable, Codable, Identifiable, Sendable {
+    case hotkeyOnly
+    case miniIcon
+    case directPopup
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .hotkeyOnly: return "仅全局快捷键触发（不自动弹划词浮窗）"
+        case .miniIcon: return "划词后显示迷你角标 ✦，点击翻译（推荐）"
+        case .directPopup: return "划词后直接弹出翻译浮窗"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .hotkeyOnly: return "仅快捷键"
+        case .miniIcon: return "迷你角标"
+        case .directPopup: return "直接浮窗"
         }
     }
 }
@@ -256,6 +290,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var autoPolishEnglish: Bool = true
     public var minEnglishWordsForAutoPolish: Int = 3
     public var minChineseCharsForAutoTranslate: Int = 2
+    public var selectionTriggerMode: SelectionTranslateTriggerMode = .miniIcon
+    public var selectionOnlyInEnabledApps: Bool = true
 
     // Context & opt-in app allowlist
     public var globalGlossary: String = ""
@@ -296,6 +332,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         autoPolishEnglish = try c.decodeIfPresent(Bool.self, forKey: .autoPolishEnglish) ?? d.autoPolishEnglish
         minEnglishWordsForAutoPolish = try c.decodeIfPresent(Int.self, forKey: .minEnglishWordsForAutoPolish) ?? d.minEnglishWordsForAutoPolish
         minChineseCharsForAutoTranslate = try c.decodeIfPresent(Int.self, forKey: .minChineseCharsForAutoTranslate) ?? d.minChineseCharsForAutoTranslate
+        selectionTriggerMode = try c.decodeIfPresent(SelectionTranslateTriggerMode.self, forKey: .selectionTriggerMode) ?? d.selectionTriggerMode
+        selectionOnlyInEnabledApps = try c.decodeIfPresent(Bool.self, forKey: .selectionOnlyInEnabledApps) ?? d.selectionOnlyInEnabledApps
         globalGlossary = try c.decodeIfPresent(String.self, forKey: .globalGlossary) ?? d.globalGlossary
         userProfileContext = try c.decodeIfPresent(String.self, forKey: .userProfileContext) ?? d.userProfileContext
         enabledBundleIDs = try c.decodeIfPresent([String].self, forKey: .enabledBundleIDs) ?? d.enabledBundleIDs

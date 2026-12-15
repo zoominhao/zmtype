@@ -67,9 +67,45 @@ final class ZMTypeCoreTests: XCTestCase {
         )
     }
 
+    func testClassifyReadSelectionDistinguishesWordSentenceAndChinese() {
+        XCTAssertEqual(
+            TextClassifier.classifyReadSelection("idempotent", isManualTrigger: false),
+            .process(.explainWordEnToZh)
+        )
+        XCTAssertEqual(
+            TextClassifier.classifyReadSelection("trade-off analysis", isManualTrigger: false),
+            .process(.explainWordEnToZh)
+        )
+        XCTAssertEqual(
+            TextClassifier.classifyReadSelection("Are we still on track for the Friday release build?", isManualTrigger: false),
+            .process(.translateEnToZh)
+        )
+        XCTAssertEqual(
+            TextClassifier.classifyReadSelection("明天下午三点开会同步进度", isManualTrigger: false),
+            .skip("no_foreign_text")
+        )
+        XCTAssertEqual(
+            TextClassifier.classifyReadSelection("明天下午三点开会同步进度", isManualTrigger: true),
+            .process(.translateZhToEn)
+        )
+        XCTAssertEqual(
+            TextClassifier.classifyReadSelection("if (a == b) { return c(); }", isManualTrigger: false),
+            .skip("code_like")
+        )
+    }
+
     // MARK: - PromptBuilder
 
-    func testPromptBuilderIncludesGlossaryAndSanitizesOutput() {
+    func testPromptBuilderIncludesGlossaryExtraContextAndSanitizesOutput() {
+        let defaultSettings = AppSettings()
+        let normalPair = PromptBuilder.build(
+            text: "帮我看下这个问题",
+            task: .translateZhToEn,
+            tone: .casual,
+            settings: defaultSettings
+        )
+        XCTAssertFalse(normalPair.systemPrompt.contains("Conversation context / extra instructions"))
+
         var settings = AppSettings()
         settings.globalGlossary = "CI = Continuous Integration / PR = Pull Request"
         settings.userProfileContext = "Software engineer"
@@ -78,11 +114,14 @@ final class ZMTypeCoreTests: XCTestCase {
             text: "请帮我检查一下 CI 上的 PR 测试结果",
             task: .translateZhToEn,
             tone: .professional,
-            settings: settings
+            settings: settings,
+            extraContext: "The teammate just asked: Did the Friday release build pass?"
         )
         XCTAssertTrue(pair.systemPrompt.contains("CI = Continuous Integration"))
         XCTAssertTrue(pair.systemPrompt.contains("Software engineer"))
         XCTAssertTrue(pair.systemPrompt.contains("professional"))
+        XCTAssertTrue(pair.systemPrompt.contains("Conversation context / extra instructions"))
+        XCTAssertTrue(pair.systemPrompt.contains("Did the Friday release build pass?"))
 
         let strippedFence = PromptBuilder.sanitizeModelOutput("```\nPlease check the CI test.\n```", original: "请检查")
         XCTAssertEqual(strippedFence, "Please check the CI test.")

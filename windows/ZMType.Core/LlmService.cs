@@ -79,12 +79,13 @@ public sealed class LlmService : IDisposable
         TextTaskKind task,
         WritingTone tone,
         AppSettings settings,
+        string? extraContext = null,
         Action<string>? onPartial = null,
         CancellationToken cancellationToken = default)
     {
         var sw = Stopwatch.StartNew();
-        var prompt = PromptBuilder.Build(text, task, tone, settings);
-        var temperature = task == TextTaskKind.TranslateZhToEn ? 0.1 : 0.2;
+        var prompt = PromptBuilder.Build(text, task, tone, settings, extraContext);
+        var temperature = task is TextTaskKind.TranslateZhToEn or TextTaskKind.TranslateEnToZh ? 0.1 : 0.2;
         string rawOutput;
 
         switch (settings.EngineKind)
