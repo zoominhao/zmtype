@@ -107,6 +107,17 @@ struct MenuBarView: View {
 
             // Quick info & actions
             HStack {
+                Text("启用应用")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(coordinator.settings.enabledAppsSummary)
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+
+            HStack {
                 Text("全局快捷键")
                     .font(.caption)
                     .foregroundStyle(.secondary)

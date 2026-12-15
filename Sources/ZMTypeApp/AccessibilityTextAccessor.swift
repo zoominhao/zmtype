@@ -61,7 +61,7 @@ final class AccessibilityTextAccessor {
         guard isAccessibilityTrusted else { return nil }
         guard let frontApp = NSWorkspace.shared.frontmostApplication else { return nil }
         let bundleID = frontApp.bundleIdentifier
-        if settings.isBundleBlacklisted(bundleID) {
+        guard settings.isBundleEnabledForAutoTrigger(bundleID) else {
             return nil
         }
 

@@ -149,7 +149,7 @@ public sealed class ZMTypeCoreTests
     }
 
     [Fact]
-    public void SettingsPersistenceProfilesAndBlacklist()
+    public void SettingsPersistenceProfilesAndAllowlist()
     {
         var tmpDir = Path.Combine(Path.GetTempPath(), $"ZMTypeTests-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tmpDir);

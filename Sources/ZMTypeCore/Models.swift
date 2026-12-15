@@ -158,18 +158,68 @@ public enum HotkeyPreset: String, CaseIterable, Codable, Identifiable, Sendable 
     }
 }
 
+public struct SupportedAppDefinition: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let displayName: String
+    public let category: String
+    public let bundleIDs: [String]
+
+    public var bundleDisplayLabel: String {
+        bundleIDs.joined(separator: " / ")
+    }
+
+    public init(id: String, displayName: String, category: String, bundleIDs: [String]) {
+        self.id = id
+        self.displayName = displayName
+        self.category = category
+        self.bundleIDs = bundleIDs
+    }
+}
+
 public struct AppSettings: Codable, Equatable, Sendable {
-    public static let defaultBlacklistedBundleIDs: [String] = [
-        "com.apple.Terminal",
-        "com.googlecode.iterm2",
-        "dev.warp.Warp-Stable",
-        "com.mitchellh.ghostty",
-        "net.kovidgoyal.kitty",
-        "org.alacritty",
-        "com.1password.1password",
-        "com.agilebits.onepassword7",
-        "com.apple.keychainaccess",
-        "com.apple.Passwords"
+    public static let supportedApps: [SupportedAppDefinition] = [
+        // 沟通聊天
+        SupportedAppDefinition(id: "slack", displayName: "Slack", category: "沟通聊天", bundleIDs: ["com.tinyspeck.slackmacgap"]),
+        SupportedAppDefinition(id: "teams", displayName: "Microsoft Teams", category: "沟通聊天", bundleIDs: ["com.microsoft.teams2", "com.microsoft.teams"]),
+        SupportedAppDefinition(id: "discord", displayName: "Discord", category: "沟通聊天", bundleIDs: ["com.hnc.Discord"]),
+        SupportedAppDefinition(id: "wechat", displayName: "微信 / WeChat", category: "沟通聊天", bundleIDs: ["com.tencent.xinWeChat"]),
+        SupportedAppDefinition(id: "feishu", displayName: "飞书 / Lark", category: "沟通聊天", bundleIDs: ["com.electron.lark", "com.bytedance.lark"]),
+        SupportedAppDefinition(id: "dingtalk", displayName: "钉钉 / DingTalk", category: "沟通聊天", bundleIDs: ["com.alibaba.DingTalkMac"]),
+        SupportedAppDefinition(id: "telegram", displayName: "Telegram", category: "沟通聊天", bundleIDs: ["ru.keepcoder.Telegram", "org.telegram.desktop"]),
+        SupportedAppDefinition(id: "whatsapp", displayName: "WhatsApp", category: "沟通聊天", bundleIDs: ["net.whatsapp.WhatsApp"]),
+        SupportedAppDefinition(id: "messages", displayName: "信息 / Messages", category: "沟通聊天", bundleIDs: ["com.apple.MobileSMS"]),
+        SupportedAppDefinition(id: "qq", displayName: "QQ", category: "沟通聊天", bundleIDs: ["com.tencent.qq"]),
+
+        // 浏览器
+        SupportedAppDefinition(id: "safari", displayName: "Safari", category: "浏览器", bundleIDs: ["com.apple.Safari"]),
+        SupportedAppDefinition(id: "chrome", displayName: "Google Chrome", category: "浏览器", bundleIDs: ["com.google.Chrome"]),
+        SupportedAppDefinition(id: "edge", displayName: "Microsoft Edge", category: "浏览器", bundleIDs: ["com.microsoft.edgemac"]),
+        SupportedAppDefinition(id: "arc", displayName: "Arc", category: "浏览器", bundleIDs: ["company.thebrowser.Browser"]),
+        SupportedAppDefinition(id: "firefox", displayName: "Mozilla Firefox", category: "浏览器", bundleIDs: ["org.mozilla.firefox"]),
+        SupportedAppDefinition(id: "brave", displayName: "Brave", category: "浏览器", bundleIDs: ["com.brave.Browser"]),
+
+        // 邮件与文档
+        SupportedAppDefinition(id: "mail", displayName: "邮件 / Mail", category: "邮件与文档", bundleIDs: ["com.apple.mail"]),
+        SupportedAppDefinition(id: "outlook", displayName: "Microsoft Outlook", category: "邮件与文档", bundleIDs: ["com.microsoft.Outlook"]),
+        SupportedAppDefinition(id: "notion", displayName: "Notion", category: "邮件与文档", bundleIDs: ["notion.id"]),
+        SupportedAppDefinition(id: "linear", displayName: "Linear", category: "邮件与文档", bundleIDs: ["com.linear"]),
+        SupportedAppDefinition(id: "obsidian", displayName: "Obsidian", category: "邮件与文档", bundleIDs: ["md.obsidian"]),
+        SupportedAppDefinition(id: "notes", displayName: "备忘录 / Notes", category: "邮件与文档", bundleIDs: ["com.apple.Notes"]),
+        SupportedAppDefinition(id: "word", displayName: "Microsoft Word", category: "邮件与文档", bundleIDs: ["com.microsoft.Word"]),
+        SupportedAppDefinition(id: "powerpoint", displayName: "Microsoft PowerPoint", category: "邮件与文档", bundleIDs: ["com.microsoft.Powerpoint"]),
+        SupportedAppDefinition(id: "wps", displayName: "WPS Office", category: "邮件与文档", bundleIDs: ["com.kingsoft.wpsoffice.mac"]),
+
+        // 开发工具
+        SupportedAppDefinition(id: "vscode", displayName: "Visual Studio Code", category: "开发工具", bundleIDs: ["com.microsoft.VSCode"]),
+        SupportedAppDefinition(id: "cursor", displayName: "Cursor", category: "开发工具", bundleIDs: ["com.todesktop.230313mzl4w4u92"]),
+        SupportedAppDefinition(id: "xcode", displayName: "Xcode", category: "开发工具", bundleIDs: ["com.apple.dt.Xcode"]),
+        SupportedAppDefinition(id: "rider", displayName: "JetBrains Rider", category: "开发工具", bundleIDs: ["com.jetbrains.rider"]),
+        SupportedAppDefinition(id: "idea", displayName: "IntelliJ IDEA", category: "开发工具", bundleIDs: ["com.jetbrains.intellij"]),
+        SupportedAppDefinition(id: "sublime", displayName: "Sublime Text", category: "开发工具", bundleIDs: ["com.sublimetext.4", "com.sublimetext.3"])
+    ]
+
+    public static let defaultEnabledBundleIDs: [String] = [
+        "com.tinyspeck.slackmacgap"
     ]
 
     public static let defaultOpenAIPresetModels: [String] = [
@@ -207,10 +257,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var minEnglishWordsForAutoPolish: Int = 3
     public var minChineseCharsForAutoTranslate: Int = 2
 
-    // Context & safety
+    // Context & opt-in app allowlist
     public var globalGlossary: String = ""
     public var userProfileContext: String = ""
-    public var blacklistedBundleIDs: [String] = AppSettings.defaultBlacklistedBundleIDs
+    public var enabledBundleIDs: [String] = AppSettings.defaultEnabledBundleIDs
+    public var customSupportedBundleIDs: [String] = []
 
     public init() {}
 
@@ -247,7 +298,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         minChineseCharsForAutoTranslate = try c.decodeIfPresent(Int.self, forKey: .minChineseCharsForAutoTranslate) ?? d.minChineseCharsForAutoTranslate
         globalGlossary = try c.decodeIfPresent(String.self, forKey: .globalGlossary) ?? d.globalGlossary
         userProfileContext = try c.decodeIfPresent(String.self, forKey: .userProfileContext) ?? d.userProfileContext
-        blacklistedBundleIDs = try c.decodeIfPresent([String].self, forKey: .blacklistedBundleIDs) ?? d.blacklistedBundleIDs
+        enabledBundleIDs = try c.decodeIfPresent([String].self, forKey: .enabledBundleIDs) ?? d.enabledBundleIDs
+        customSupportedBundleIDs = try c.decodeIfPresent([String].self, forKey: .customSupportedBundleIDs) ?? d.customSupportedBundleIDs
     }
 
     public var activeProfile: CustomAPIProfile? {
@@ -337,12 +389,87 @@ public struct AppSettings: Codable, Equatable, Sendable {
         }
     }
 
-    public func isBundleBlacklisted(_ bundleID: String?) -> Bool {
+    public func isBundleEnabledForAutoTrigger(_ bundleID: String?) -> Bool {
         guard let id = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
             return false
         }
-        if id == "com.zoomin.zmtype" { return true }
-        return blacklistedBundleIDs.contains { $0.caseInsensitiveCompare(id) == .orderedSame }
+        if id.caseInsensitiveCompare("com.zoomin.zmtype") == .orderedSame {
+            return false
+        }
+        return enabledBundleIDs.contains { $0.caseInsensitiveCompare(id) == .orderedSame }
+    }
+
+    public func isSupportedAppEnabled(_ app: SupportedAppDefinition) -> Bool {
+        app.bundleIDs.contains { isBundleEnabledForAutoTrigger($0) }
+    }
+
+    public mutating func setSupportedAppEnabled(_ app: SupportedAppDefinition, enabled: Bool) {
+        for bundleID in app.bundleIDs {
+            setBundleEnabled(bundleID, enabled: enabled)
+        }
+    }
+
+    public mutating func setBundleEnabled(_ rawBundleID: String, enabled: Bool) {
+        let trimmed = rawBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.caseInsensitiveCompare("com.zoomin.zmtype") != .orderedSame else {
+            return
+        }
+        if enabled {
+            if !enabledBundleIDs.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+                enabledBundleIDs.append(trimmed)
+            }
+        } else {
+            enabledBundleIDs.removeAll { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
+        }
+    }
+
+    public mutating func addCustomSupportedApp(_ rawBundleID: String, enableImmediately: Bool = true) {
+        let trimmed = rawBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.caseInsensitiveCompare("com.zoomin.zmtype") != .orderedSame else {
+            return
+        }
+
+        if let builtin = AppSettings.supportedApps.first(where: { app in
+            app.bundleIDs.contains { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
+        }) {
+            if enableImmediately {
+                setSupportedAppEnabled(builtin, enabled: true)
+            }
+            return
+        }
+
+        if !customSupportedBundleIDs.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            customSupportedBundleIDs.append(trimmed)
+        }
+        if enableImmediately {
+            setBundleEnabled(trimmed, enabled: true)
+        }
+    }
+
+    public mutating func removeCustomSupportedApp(_ rawBundleID: String) {
+        let trimmed = rawBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        customSupportedBundleIDs.removeAll { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
+        setBundleEnabled(trimmed, enabled: false)
+    }
+
+    public var enabledAppsSummary: String {
+        var names: [String] = []
+        for app in AppSettings.supportedApps where isSupportedAppEnabled(app) {
+            names.append(app.displayName)
+        }
+        for custom in customSupportedBundleIDs where isBundleEnabledForAutoTrigger(custom) {
+            names.append(custom)
+        }
+        if names.isEmpty {
+            return "未勾选任何应用"
+        }
+        if names.count <= 2 {
+            return names.joined(separator: "、")
+        }
+        return "\(names[0])、\(names[1]) 等 \(names.count) 个"
     }
 
     public static var appSupportDirectory: URL {

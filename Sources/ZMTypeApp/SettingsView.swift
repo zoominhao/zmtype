@@ -11,7 +11,8 @@ struct SettingsView: View {
     @State private var testIsError = false
     @State private var isLoadingOllamaModels = false
     @State private var ollamaStatusMessage: String?
-    @State private var newBlacklistBundleID = ""
+    @State private var newCustomBundleID = ""
+    @State private var runningBundleIDs: Set<String> = []
     @State private var newProfileName = ""
     @State private var showAddProfileRow = false
 
@@ -22,17 +23,25 @@ struct SettingsView: View {
                     Label("模型配置", systemImage: "cpu")
                 }
 
+            enabledAppsTab
+                .tabItem {
+                    Label("启用应用", systemImage: "checkmark.square")
+                }
+
             triggerSettingsTab
                 .tabItem {
                     Label("触发与交互", systemImage: "keyboard")
                 }
 
-            glossaryAndSafetyTab
+            glossaryAndSystemTab
                 .tabItem {
-                    Label("术语与安全", systemImage: "shield.lefthalf.filled")
+                    Label("术语与系统", systemImage: "shield.lefthalf.filled")
                 }
         }
-        .frame(width: 540, height: 560)
+        .frame(width: 580, height: 600)
+        .onAppear {
+            refreshRunningBundleIDs()
+        }
     }
 
     // MARK: - Tab 1: Model & Token Settings
@@ -320,7 +329,196 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Tab 2: Trigger & Interaction
+    // MARK: - Tab 2: Enabled Apps (Opt-in Allowlist)
+
+    private var enabledAppsTab: some View {
+        let totalApps = AppSettings.supportedApps.count + coordinator.settings.customSupportedBundleIDs.count
+        let enabledCount = AppSettings.supportedApps.filter { coordinator.settings.isSupportedAppEnabled($0) }.count
+            + coordinator.settings.customSupportedBundleIDs.filter { coordinator.settings.isBundleEnabledForAutoTrigger($0) }.count
+
+        return VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("按需勾选需要自动翻译的应用")
+                        .font(.headline)
+                    Spacer()
+                    Text("已勾选 \(enabledCount) / \(totalApps)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(Color.accentColor.opacity(0.12))
+                        )
+                }
+
+                Text("仅已勾选的应用会在打字停顿后自动弹出浮窗（密码框始终强制跳过）；未勾选的应用仍可随时按全局快捷键手动触发。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 6) {
+                    TextField("添加其他 App Bundle ID（如 com.example.app）", text: $newCustomBundleID)
+                        .textFieldStyle(.roundedBorder)
+
+                    Button("添加") {
+                        addCustomSupportedApp(newCustomBundleID)
+                        newCustomBundleID = ""
+                    }
+                    .disabled(newCustomBundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    Menu("从已运行 App 添加") {
+                        ForEach(runningAppsForPicker(), id: \.bundleID) { app in
+                            Button("\(app.name) (\(app.bundleID))") {
+                                addCustomSupportedApp(app.bundleID)
+                            }
+                        }
+                    }
+                    .fixedSize()
+                }
+
+                HStack(spacing: 8) {
+                    Button("全选") {
+                        for app in AppSettings.supportedApps {
+                            coordinator.settings.setSupportedAppEnabled(app, enabled: true)
+                        }
+                        for custom in coordinator.settings.customSupportedBundleIDs {
+                            coordinator.settings.setBundleEnabled(custom, enabled: true)
+                        }
+                        coordinator.saveSettings()
+                    }
+                    .controlSize(.small)
+
+                    Button("全不选") {
+                        coordinator.settings.enabledBundleIDs.removeAll()
+                        coordinator.saveSettings()
+                    }
+                    .controlSize(.small)
+
+                    Button("刷新运行状态") {
+                        refreshRunningBundleIDs()
+                    }
+                    .controlSize(.small)
+
+                    Spacer()
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+
+            List {
+                ForEach(AppSettings.supportedApps) { app in
+                    let isRunning = app.bundleIDs.contains { runningBundleIDs.contains($0.lowercased()) }
+                    HStack(spacing: 8) {
+                        Toggle(isOn: Binding(
+                            get: { coordinator.settings.isSupportedAppEnabled(app) },
+                            set: { newValue in
+                                coordinator.settings.setSupportedAppEnabled(app, enabled: newValue)
+                                coordinator.saveSettings()
+                            }
+                        )) {
+                            HStack(spacing: 6) {
+                                Text(app.displayName)
+                                    .font(.system(size: 12.5, weight: .medium))
+
+                                Text(app.category)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                            .fill(Color.primary.opacity(0.06))
+                                    )
+
+                                if isRunning {
+                                    Text("● 运行中")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.green)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(
+                                            Capsule(style: .continuous)
+                                                .fill(Color.green.opacity(0.12))
+                                        )
+                                }
+                            }
+                        }
+                        .toggleStyle(.checkbox)
+
+                        Spacer(minLength: 6)
+
+                        Text(app.bundleDisplayLabel)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .padding(.vertical, 2)
+                }
+
+                ForEach(coordinator.settings.customSupportedBundleIDs, id: \.self) { customID in
+                    let isRunning = runningBundleIDs.contains(customID.lowercased())
+                    HStack(spacing: 8) {
+                        Toggle(isOn: Binding(
+                            get: { coordinator.settings.isBundleEnabledForAutoTrigger(customID) },
+                            set: { newValue in
+                                coordinator.settings.setBundleEnabled(customID, enabled: newValue)
+                                coordinator.saveSettings()
+                            }
+                        )) {
+                            HStack(spacing: 6) {
+                                Text(customID)
+                                    .font(.system(size: 12.5, design: .monospaced))
+
+                                Text("自定义")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                            .fill(Color.primary.opacity(0.06))
+                                    )
+
+                                if isRunning {
+                                    Text("● 运行中")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.green)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(
+                                            Capsule(style: .continuous)
+                                                .fill(Color.green.opacity(0.12))
+                                        )
+                                }
+                            }
+                        }
+                        .toggleStyle(.checkbox)
+
+                        Spacer(minLength: 6)
+
+                        Button {
+                            coordinator.settings.removeCustomSupportedApp(customID)
+                            coordinator.saveSettings()
+                        } label: {
+                            Image(systemName: "minus.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("移除自定义应用")
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            .listStyle(.inset(alternatesRowBackgrounds: true))
+        }
+        .onAppear {
+            refreshRunningBundleIDs()
+        }
+    }
+
+    // MARK: - Tab 3: Trigger & Interaction
 
     private var triggerSettingsTab: some View {
         Form {
@@ -441,9 +639,9 @@ struct SettingsView: View {
         .formStyle(.grouped)
     }
 
-    // MARK: - Tab 3: Glossary & Safety
+    // MARK: - Tab 4: Glossary & System
 
-    private var glossaryAndSafetyTab: some View {
+    private var glossaryAndSystemTab: some View {
         Form {
             Section("全局常用术语表") {
                 VStack(alignment: .leading, spacing: 6) {
@@ -458,7 +656,7 @@ struct SettingsView: View {
                         }
                     ))
                     .font(.system(size: 12.5))
-                    .frame(height: 76)
+                    .frame(height: 96)
                     .scrollContentBackground(.hidden)
                     .padding(6)
                     .background(
@@ -485,56 +683,6 @@ struct SettingsView: View {
                     )
                 )
                 .textFieldStyle(.roundedBorder)
-            }
-
-            Section("自动监听黑名单（密码框始终强制跳过）") {
-                HStack(spacing: 6) {
-                    TextField("添加 Bundle ID（如 com.apple.Terminal）", text: $newBlacklistBundleID)
-                        .textFieldStyle(.roundedBorder)
-
-                    Button("添加") {
-                        addBlacklistEntry(newBlacklistBundleID)
-                        newBlacklistBundleID = ""
-                    }
-                    .disabled(newBlacklistBundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                    Menu("从已运行 App 选择") {
-                        ForEach(runningAppsForPicker(), id: \.bundleID) { app in
-                            Button("\(app.name) (\(app.bundleID))") {
-                                addBlacklistEntry(app.bundleID)
-                            }
-                        }
-                    }
-                    .fixedSize()
-                }
-
-                List {
-                    ForEach(coordinator.settings.blacklistedBundleIDs, id: \.self) { id in
-                        HStack {
-                            Text(id)
-                                .font(.system(size: 12, design: .monospaced))
-                            Spacer()
-                            Button {
-                                coordinator.settings.blacklistedBundleIDs.removeAll { $0 == id }
-                                coordinator.saveSettings()
-                            } label: {
-                                Image(systemName: "minus.circle.fill")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                .frame(height: 110)
-
-                HStack {
-                    Button("恢复默认黑名单") {
-                        coordinator.settings.blacklistedBundleIDs = AppSettings.defaultBlacklistedBundleIDs
-                        coordinator.saveSettings()
-                    }
-                    .controlSize(.small)
-                    Spacer()
-                }
             }
 
             Section("系统集成") {
@@ -583,13 +731,18 @@ struct SettingsView: View {
         }
     }
 
-    private func addBlacklistEntry(_ raw: String) {
+    private func addCustomSupportedApp(_ raw: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if !coordinator.settings.blacklistedBundleIDs.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
-            coordinator.settings.blacklistedBundleIDs.append(trimmed)
-            coordinator.saveSettings()
-        }
+        coordinator.settings.addCustomSupportedApp(trimmed, enableImmediately: true)
+        coordinator.saveSettings()
+    }
+
+    private func refreshRunningBundleIDs() {
+        runningBundleIDs = Set(
+            NSWorkspace.shared.runningApplications
+                .compactMap { $0.bundleIdentifier?.lowercased() }
+        )
     }
 
     private func runningAppsForPicker() -> [(name: String, bundleID: String)] {

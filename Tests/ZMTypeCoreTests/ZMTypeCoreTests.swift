@@ -134,9 +134,9 @@ final class ZMTypeCoreTests: XCTestCase {
         XCTAssertEqual(try LLMService.parseOllamaTagsResponse(json), ["gemma3:4b", "qwen2.5:7b"])
     }
 
-    // MARK: - Settings Persistence, Custom Profiles & Blacklist
+    // MARK: - Settings Persistence, Custom Profiles & Opt-in Allowlist
 
-    func testSettingsPersistenceProfilesAndBlacklist() throws {
+    func testSettingsPersistenceProfilesAndAllowlist() throws {
         let tmpDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ZMTypeTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
@@ -163,6 +163,9 @@ final class ZMTypeCoreTests: XCTestCase {
 
         settings.globalGlossary = "SDK / API / CI"
         settings.userProfileContext = "Software Engineer"
+        let teams = try XCTUnwrap(AppSettings.supportedApps.first(where: { $0.id == "teams" }))
+        settings.setSupportedAppEnabled(teams, enabled: true)
+        settings.addCustomSupportedApp("com.example.customchat", enableImmediately: true)
         settings.save(to: zmTypeFile)
 
         let loaded = AppSettings.load(from: zmTypeFile)
@@ -170,10 +173,22 @@ final class ZMTypeCoreTests: XCTestCase {
         XCTAssertEqual(loaded.selectedProfileID, p1.id)
         XCTAssertEqual(loaded.openAIAPIKey, "unit-test-placeholder-a")
         XCTAssertEqual(loaded.globalGlossary, "SDK / API / CI")
-        XCTAssertTrue(loaded.isBundleBlacklisted("com.zoomin.zmtype"))
-        XCTAssertTrue(loaded.isBundleBlacklisted("com.apple.terminal"))
+        XCTAssertFalse(loaded.isBundleEnabledForAutoTrigger("com.zoomin.zmtype"))
+        XCTAssertTrue(loaded.isBundleEnabledForAutoTrigger("com.tinyspeck.slackmacgap"))
+        XCTAssertTrue(loaded.isBundleEnabledForAutoTrigger("com.microsoft.teams2"))
+        XCTAssertTrue(loaded.isBundleEnabledForAutoTrigger("com.example.customchat"))
+        XCTAssertFalse(loaded.isBundleEnabledForAutoTrigger("com.apple.Terminal"))
+        XCTAssertFalse(loaded.isBundleEnabledForAutoTrigger("com.google.Chrome"))
 
         var mutableLoaded = loaded
+        mutableLoaded.setSupportedAppEnabled(teams, enabled: false)
+        XCTAssertFalse(mutableLoaded.isBundleEnabledForAutoTrigger("com.microsoft.teams2"))
+        XCTAssertFalse(mutableLoaded.isBundleEnabledForAutoTrigger("com.microsoft.teams"))
+
+        mutableLoaded.removeCustomSupportedApp("com.example.customchat")
+        XCTAssertFalse(mutableLoaded.isBundleEnabledForAutoTrigger("com.example.customchat"))
+        XCTAssertFalse(mutableLoaded.customSupportedBundleIDs.contains("com.example.customchat"))
+
         mutableLoaded.deleteSelectedProfile()
         XCTAssertEqual(mutableLoaded.customProfiles.count, 1)
         XCTAssertEqual(mutableLoaded.selectedProfileID, p2.id)
