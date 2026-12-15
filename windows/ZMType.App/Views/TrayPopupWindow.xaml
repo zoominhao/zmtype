@@ -149,7 +149,25 @@
 
             <Border Height="1" Background="#E2E8F0" Margin="0,0,0,9"/>
 
-            <!-- Hotkey & Status -->
+            <!-- Enabled Apps & Hotkey & Status -->
+            <Grid Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="启用应用" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center"/>
+                <TextBlock x:Name="EnabledAppsText"
+                           Grid.Column="1"
+                           FontSize="11.5"
+                           Foreground="#334155"
+                           HorizontalAlignment="Right"
+                           TextTrimming="CharacterEllipsis"
+                           Cursor="Hand"
+                           ToolTip="点击管理需要自动翻译的应用"
+                           Margin="12,0,0,0"
+                           MouseLeftButtonUp="OnOpenAppsSettingsClick"/>
+            </Grid>
+
             <Grid Margin="0,0,0,6">
                 <TextBlock Text="全局快捷键" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center"/>
                 <Border Background="#F1F5F9" CornerRadius="4" Padding="6,2" HorizontalAlignment="Right">

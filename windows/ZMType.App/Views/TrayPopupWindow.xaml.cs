@@ -61,6 +61,7 @@ public partial class TrayPopupWindow : Window
         MissingKeyBanner.Visibility = s.IsActiveEngineConfigured ? Visibility.Collapsed : Visibility.Visible;
         AutoTriggerCheckBox.IsChecked = s.AutoTriggerEnabled;
         PauseHintText.Text = $"打字停顿 {s.PauseDelaySec:0.0} 秒后自动提示";
+        EnabledAppsText.Text = s.EnabledAppsSummary;
         HotkeyText.Text = s.HotkeyPreset.ShortLabel();
         StatusText.Text = _coordinator.LastStatusMessage;
 
@@ -100,6 +101,12 @@ public partial class TrayPopupWindow : Window
         _coordinator.Settings.DefaultTone = tone;
         _coordinator.SaveSettings();
         RefreshState();
+    }
+
+    private void OnOpenAppsSettingsClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        Hide();
+        _coordinator.OpenSettingsWindow(selectAppsTab: true);
     }
 
     private void OnOpenSettingsClick(object sender, RoutedEventArgs e)

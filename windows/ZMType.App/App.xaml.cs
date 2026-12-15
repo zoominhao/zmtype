@@ -42,13 +42,17 @@ public partial class App : System.Windows.Application
         _coordinator.Start();
         _trayService = new TrayService(_coordinator, ExitApplication);
 
-        var openSettingsOnStart = e.Args.Any(a =>
+        var openAppsOnStart = e.Args.Any(a =>
+            string.Equals(a, "--apps", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(a, "/apps", StringComparison.OrdinalIgnoreCase));
+
+        var openSettingsOnStart = openAppsOnStart || e.Args.Any(a =>
             string.Equals(a, "--settings", StringComparison.OrdinalIgnoreCase)
             || string.Equals(a, "/settings", StringComparison.OrdinalIgnoreCase));
 
         if (openSettingsOnStart || !_coordinator.Settings.IsActiveEngineConfigured)
         {
-            _coordinator.OpenSettingsWindow();
+            _coordinator.OpenSettingsWindow(selectAppsTab: openAppsOnStart);
         }
     }
 

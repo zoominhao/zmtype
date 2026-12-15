@@ -128,7 +128,7 @@
     </Window.Resources>
 
     <Grid Margin="14">
-        <TabControl Background="Transparent" BorderThickness="0">
+        <TabControl x:Name="MainTabControl" Background="Transparent" BorderThickness="0">
             <!-- Tab 1: Model & API -->
             <TabItem Header="  模型配置  " FontSize="13">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="2,10,4,4">
@@ -358,7 +358,172 @@
                 </ScrollViewer>
             </TabItem>
 
-            <!-- Tab 2: Trigger & Interaction -->
+            <!-- Tab 2: Enabled Apps (Opt-in Allowlist) -->
+            <TabItem x:Name="AppsTabItem" Header="  启用应用  " FontSize="13">
+                <Grid Margin="2,10,4,4">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <Border Grid.Row="0" Style="{StaticResource CardBorderStyle}" Margin="0,0,0,10">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,6">
+                                <TextBlock Text="按需勾选需要自动翻译的应用"
+                                           Style="{StaticResource SectionHeaderStyle}"
+                                           Margin="0"
+                                           VerticalAlignment="Center"/>
+                                <Border Background="#EFF6FF"
+                                        BorderBrush="#BFDBFE"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        Padding="8,2"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Center">
+                                    <TextBlock x:Name="EnabledAppsCountText"
+                                               Text="已勾选 1 / 29"
+                                               FontSize="11.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="#1D4ED8"/>
+                                </Border>
+                            </Grid>
+
+                            <TextBlock Text="仅已勾选的应用会在打字停顿后自动弹出浮窗（密码框始终强制跳过）；未勾选的应用仍可随时按全局快捷键手动触发。"
+                                       Style="{StaticResource HintTextStyle}"
+                                       Margin="0,0,0,10"/>
+
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="NewCustomAppProcessBox"
+                                         Grid.Column="0"
+                                         Style="{StaticResource InputBoxStyle}"
+                                         ToolTip="输入其他程序进程名（如 Notion 或 Discord）"/>
+                                <Button Grid.Column="1"
+                                        Content="添加"
+                                        Style="{StaticResource SecondaryBtnStyle}"
+                                        Margin="6,0,0,0"
+                                        Click="OnAddCustomAppClick"/>
+                                <Button x:Name="RunningAppsButton"
+                                        Grid.Column="2"
+                                        Content="从已运行程序添加 ▾"
+                                        Style="{StaticResource SecondaryBtnStyle}"
+                                        Margin="6,0,0,0"
+                                        Click="OnShowRunningAppsClick"/>
+                            </Grid>
+
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="全选"
+                                        Style="{StaticResource SecondaryBtnStyle}"
+                                        Padding="10,4"
+                                        Margin="0,0,6,0"
+                                        Click="OnSelectAllAppsClick"/>
+                                <Button Content="全不选"
+                                        Style="{StaticResource SecondaryBtnStyle}"
+                                        Padding="10,4"
+                                        Margin="0,0,6,0"
+                                        Click="OnClearAllAppsClick"/>
+                                <Button Content="刷新运行状态"
+                                        Style="{StaticResource SecondaryBtnStyle}"
+                                        Padding="10,4"
+                                        Click="OnRefreshRunningStatusClick"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Row="1"
+                            Background="White"
+                            BorderBrush="#E2E8F0"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="6">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="SupportedAppsItemsControl">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="#F1F5F9"
+                                                BorderThickness="0,0,0,1"
+                                                Padding="8,7">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+
+                                                <CheckBox Grid.Column="0"
+                                                          IsChecked="{Binding IsEnabled, Mode=OneWay}"
+                                                          Tag="{Binding}"
+                                                          VerticalAlignment="Center"
+                                                          Margin="0,0,10,0"
+                                                          Click="OnSupportedAppCheckClick"/>
+
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding DisplayName}"
+                                                               FontSize="12.5"
+                                                               FontWeight="Medium"
+                                                               Foreground="#0F172A"
+                                                               VerticalAlignment="Center"/>
+                                                    <Border Background="#F1F5F9"
+                                                            CornerRadius="4"
+                                                            Padding="5,1"
+                                                            Margin="8,0,0,0"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Category}"
+                                                                   FontSize="10.5"
+                                                                   Foreground="#64748B"/>
+                                                    </Border>
+                                                    <Border Background="#F0FDF4"
+                                                            BorderBrush="#BBF7D0"
+                                                            BorderThickness="1"
+                                                            CornerRadius="8"
+                                                            Padding="5,1"
+                                                            Margin="6,0,0,0"
+                                                            VerticalAlignment="Center"
+                                                            Visibility="{Binding RunningBadgeVisibility}">
+                                                        <TextBlock Text="● 运行中"
+                                                                   FontSize="10"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="#15803D"/>
+                                                    </Border>
+                                                </StackPanel>
+
+                                                <TextBlock Grid.Column="2"
+                                                           Text="{Binding ProcessLabel}"
+                                                           FontFamily="Consolas"
+                                                           FontSize="11.5"
+                                                           Foreground="#94A3B8"
+                                                           VerticalAlignment="Center"
+                                                           Margin="8,0,4,0"/>
+
+                                                <Button Grid.Column="4"
+                                                        Content="✕"
+                                                        Tag="{Binding}"
+                                                        Cursor="Hand"
+                                                        Padding="6,1"
+                                                        FontSize="10.5"
+                                                        Background="Transparent"
+                                                        BorderThickness="0"
+                                                        Foreground="#94A3B8"
+                                                        ToolTip="移除自定义应用"
+                                                        Visibility="{Binding RemoveButtonVisibility}"
+                                                        Click="OnRemoveCustomAppClick"/>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab 3: Trigger & Interaction -->
             <TabItem Header="  触发与交互  " FontSize="13">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="2,10,4,4">
                     <StackPanel>
@@ -453,8 +618,8 @@
                 </ScrollViewer>
             </TabItem>
 
-            <!-- Tab 3: Glossary & Safety -->
-            <TabItem Header="  术语与安全  " FontSize="13">
+            <!-- Tab 4: Glossary & System -->
+            <TabItem Header="  术语与系统  " FontSize="13">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="2,10,4,4">
                     <StackPanel>
                         <Border Style="{StaticResource CardBorderStyle}">
@@ -466,7 +631,7 @@
                                 <TextBox x:Name="GlossaryBox"
                                          AcceptsReturn="True"
                                          TextWrapping="Wrap"
-                                         Height="74"
+                                         Height="88"
                                          VerticalScrollBarVisibility="Auto"
                                          Padding="8,6"
                                          FontSize="12.5"
@@ -476,79 +641,13 @@
                                 <TextBlock Text="示例：API / SDK / CI = Continuous Integration / PR = Pull Request"
                                            FontSize="11"
                                            Foreground="#94A3B8"
-                                           Margin="0,4,0,10"/>
+                                           Margin="0,4,0,12"/>
 
                                 <TextBlock Text="我的背景 / 角色（可选，如：游戏客户端程序，日常在 Slack 跨国协作）"
                                            Style="{StaticResource FieldLabelStyle}"/>
                                 <TextBox x:Name="UserContextBox"
                                          Style="{StaticResource InputBoxStyle}"
                                          TextChanged="OnContextFieldChanged"/>
-                            </StackPanel>
-                        </Border>
-
-                        <Border Style="{StaticResource CardBorderStyle}">
-                            <StackPanel>
-                                <TextBlock Text="自动监听黑名单（密码框始终强制跳过）" Style="{StaticResource SectionHeaderStyle}"/>
-
-                                <Grid Margin="0,0,0,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="NewBlacklistProcessBox"
-                                             Grid.Column="0"
-                                             Style="{StaticResource InputBoxStyle}"
-                                             ToolTip="输入进程名（如 WindowsTerminal 或 cmd）"/>
-                                    <Button Grid.Column="1"
-                                            Content="添加"
-                                            Style="{StaticResource SecondaryBtnStyle}"
-                                            Margin="6,0,0,0"
-                                            Click="OnAddBlacklistClick"/>
-                                    <Button x:Name="RunningAppsButton"
-                                            Grid.Column="2"
-                                            Content="从已运行程序选择 ▾"
-                                            Style="{StaticResource SecondaryBtnStyle}"
-                                            Margin="6,0,0,0"
-                                            Click="OnShowRunningAppsClick"/>
-                                </Grid>
-
-                                <ListBox x:Name="BlacklistListBox"
-                                         Height="120"
-                                         BorderBrush="#CBD5E1"
-                                         BorderThickness="1"
-                                         Margin="0,0,0,8">
-                                    <ListBox.ItemTemplate>
-                                        <DataTemplate>
-                                            <Grid Margin="2">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0"
-                                                           Text="{Binding}"
-                                                           FontFamily="Consolas"
-                                                           FontSize="12"
-                                                           VerticalAlignment="Center"/>
-                                                <Button Grid.Column="1"
-                                                        Content="✕"
-                                                        Tag="{Binding}"
-                                                        Cursor="Hand"
-                                                        Padding="6,1"
-                                                        FontSize="10.5"
-                                                        Background="Transparent"
-                                                        BorderThickness="0"
-                                                        Foreground="#64748B"
-                                                        Click="OnRemoveBlacklistItemClick"/>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListBox.ItemTemplate>
-                                </ListBox>
-
-                                <Button Content="恢复默认黑名单"
-                                        Style="{StaticResource SecondaryBtnStyle}"
-                                        HorizontalAlignment="Left"
-                                        Click="OnRestoreDefaultBlacklistClick"/>
                             </StackPanel>
                         </Border>
 

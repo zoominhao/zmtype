@@ -178,6 +178,9 @@ public sealed class ZMTypeCoreTests
 
             settings.GlobalGlossary = "SDK / API / CI";
             settings.UserProfileContext = "Software Engineer";
+            var teams = AppSettings.SupportedApps.First(a => a.Id == "teams");
+            settings.SetSupportedAppEnabled(teams, true);
+            settings.AddCustomSupportedApp("MyCustomChat.exe", enableImmediately: true);
             settings.Save(settingsFile);
 
             var loaded = AppSettings.Load(settingsFile);
@@ -185,8 +188,20 @@ public sealed class ZMTypeCoreTests
             Assert.Equal(p1.Id, loaded.SelectedProfileId);
             Assert.Equal("unit-test-placeholder-a", loaded.OpenAIApiKey);
             Assert.Equal("SDK / API / CI", loaded.GlobalGlossary);
-            Assert.True(loaded.IsProcessBlacklisted("ZMType"));
-            Assert.True(loaded.IsProcessBlacklisted("WindowsTerminal.exe"));
+            Assert.False(loaded.IsProcessEnabledForAutoTrigger("ZMType"));
+            Assert.True(loaded.IsProcessEnabledForAutoTrigger("slack.exe"));
+            Assert.True(loaded.IsProcessEnabledForAutoTrigger("ms-teams"));
+            Assert.True(loaded.IsProcessEnabledForAutoTrigger("MyCustomChat"));
+            Assert.False(loaded.IsProcessEnabledForAutoTrigger("WindowsTerminal.exe"));
+            Assert.False(loaded.IsProcessEnabledForAutoTrigger("chrome"));
+
+            loaded.SetSupportedAppEnabled(teams, false);
+            Assert.False(loaded.IsProcessEnabledForAutoTrigger("ms-teams"));
+            Assert.False(loaded.IsProcessEnabledForAutoTrigger("Teams"));
+
+            loaded.RemoveCustomSupportedApp("MyCustomChat");
+            Assert.False(loaded.IsProcessEnabledForAutoTrigger("MyCustomChat"));
+            Assert.DoesNotContain("MyCustomChat", loaded.CustomSupportedProcessNames);
 
             loaded.DeleteSelectedProfile();
             Assert.Single(loaded.CustomProfiles);

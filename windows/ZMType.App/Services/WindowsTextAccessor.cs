@@ -27,7 +27,7 @@ internal sealed record CapturedInput(
 /// <summary>
 /// Reads and replaces text in the focused Windows input box using UI Automation first,
 /// with lossless clipboard save/restore fallback for custom/Web/Electron/WeChat editors.
-/// Always skips password fields and respects the process blacklist for passive auto-trigger.
+/// Always skips password fields and only auto-triggers in user-enabled apps.
 /// </summary>
 internal sealed class WindowsTextAccessor
 {
@@ -54,7 +54,7 @@ internal sealed class WindowsTextAccessor
         }
 
         var processName = TryGetProcessName(pid);
-        if (settings.IsProcessBlacklisted(processName))
+        if (!settings.IsProcessEnabledForAutoTrigger(processName))
         {
             return null;
         }

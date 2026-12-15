@@ -19,6 +19,21 @@ public partial class SettingsWindow : Window
         public override string ToString() => Label;
     }
 
+    private sealed class AppChecklistItem
+    {
+        public SupportedAppDefinition? BuiltinApp { get; init; }
+        public string? CustomProcessName { get; init; }
+        public required string DisplayName { get; init; }
+        public required string Category { get; init; }
+        public required string ProcessLabel { get; init; }
+        public bool IsEnabled { get; init; }
+        public bool IsRunning { get; init; }
+
+        public bool IsCustom => BuiltinApp is null;
+        public Visibility RunningBadgeVisibility => IsRunning ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility RemoveButtonVisibility => IsCustom ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private readonly AppCoordinator _coordinator;
     private bool _isLoading = true;
     private bool _revealSecret;
@@ -29,6 +44,11 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         PopulateStaticCombos();
         RefreshFromSettings();
+    }
+
+    public void SelectAppsTab()
+    {
+        MainTabControl.SelectedItem = AppsTabItem;
     }
 
     private void PopulateStaticCombos()
@@ -90,7 +110,7 @@ public partial class SettingsWindow : Window
 
             GlossaryBox.Text = s.GlobalGlossary;
             UserContextBox.Text = s.UserProfileContext;
-            BlacklistListBox.ItemsSource = s.BlacklistedProcessNames.ToList();
+            RebuildSupportedAppsChecklist();
             LaunchAtLoginCheckBox.IsChecked = _coordinator.LaunchAtLogin;
         }
         finally
@@ -483,54 +503,142 @@ public partial class SettingsWindow : Window
         _coordinator.SaveSettings();
     }
 
-    // MARK: - Tab 3 Handlers
+    // MARK: - Enabled Apps Checklist Handlers
 
-    private void OnContextFieldChanged(object sender, TextChangedEventArgs e)
+    private void RebuildSupportedAppsChecklist()
     {
-        if (_isLoading) return;
-        _coordinator.Settings.GlobalGlossary = GlossaryBox.Text;
-        _coordinator.Settings.UserProfileContext = UserContextBox.Text;
+        var s = _coordinator.Settings;
+        var runningProcs = GetRunningProcessNames();
+        var items = new List<AppChecklistItem>();
+
+        foreach (var app in AppSettings.SupportedApps)
+        {
+            var isRunning = app.ProcessNames.Any(p => runningProcs.Contains(AppSettings.NormalizeProcessName(p)));
+            items.Add(new AppChecklistItem
+            {
+                BuiltinApp = app,
+                DisplayName = app.DisplayName,
+                Category = app.Category,
+                ProcessLabel = app.ProcessDisplayLabel,
+                IsEnabled = s.IsSupportedAppEnabled(app),
+                IsRunning = isRunning
+            });
+        }
+
+        foreach (var custom in s.CustomSupportedProcessNames)
+        {
+            var normalized = AppSettings.NormalizeProcessName(custom);
+            items.Add(new AppChecklistItem
+            {
+                CustomProcessName = normalized,
+                DisplayName = normalized,
+                Category = "自定义",
+                ProcessLabel = normalized,
+                IsEnabled = s.IsProcessEnabledForAutoTrigger(normalized),
+                IsRunning = runningProcs.Contains(normalized)
+            });
+        }
+
+        SupportedAppsItemsControl.ItemsSource = items;
+        var enabledCount = items.Count(i => i.IsEnabled);
+        EnabledAppsCountText.Text = $"已勾选 {enabledCount} / {items.Count}";
+    }
+
+    private static HashSet<string> GetRunningProcessNames()
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var proc in Process.GetProcesses())
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(proc.ProcessName))
+                {
+                    set.Add(AppSettings.NormalizeProcessName(proc.ProcessName));
+                }
+            }
+            catch
+            {
+                // Ignore protected system processes
+            }
+            finally
+            {
+                proc.Dispose();
+            }
+        }
+        return set;
+    }
+
+    private void OnSupportedAppCheckClick(object sender, RoutedEventArgs e)
+    {
+        if (_isLoading || sender is not System.Windows.Controls.CheckBox { Tag: AppChecklistItem item } cb)
+        {
+            return;
+        }
+        var isChecked = cb.IsChecked == true;
+        if (item.BuiltinApp is not null)
+        {
+            _coordinator.Settings.SetSupportedAppEnabled(item.BuiltinApp, isChecked);
+        }
+        else if (!string.IsNullOrEmpty(item.CustomProcessName))
+        {
+            _coordinator.Settings.SetProcessEnabled(item.CustomProcessName, isChecked);
+        }
         _coordinator.SaveSettings();
+        RebuildSupportedAppsChecklist();
     }
 
-    private void OnAddBlacklistClick(object sender, RoutedEventArgs e)
+    private void OnSelectAllAppsClick(object sender, RoutedEventArgs e)
     {
-        AddBlacklistEntry(NewBlacklistProcessBox.Text);
-        NewBlacklistProcessBox.Text = string.Empty;
+        foreach (var app in AppSettings.SupportedApps)
+        {
+            _coordinator.Settings.SetSupportedAppEnabled(app, true);
+        }
+        foreach (var custom in _coordinator.Settings.CustomSupportedProcessNames)
+        {
+            _coordinator.Settings.SetProcessEnabled(custom, true);
+        }
+        _coordinator.SaveSettings();
+        RebuildSupportedAppsChecklist();
     }
 
-    private void AddBlacklistEntry(string raw)
+    private void OnClearAllAppsClick(object sender, RoutedEventArgs e)
+    {
+        _coordinator.Settings.EnabledProcessNames.Clear();
+        _coordinator.SaveSettings();
+        RebuildSupportedAppsChecklist();
+    }
+
+    private void OnRefreshRunningStatusClick(object sender, RoutedEventArgs e)
+    {
+        RebuildSupportedAppsChecklist();
+    }
+
+    private void OnAddCustomAppClick(object sender, RoutedEventArgs e)
+    {
+        AddCustomAppEntry(NewCustomAppProcessBox.Text);
+        NewCustomAppProcessBox.Text = string.Empty;
+    }
+
+    private void AddCustomAppEntry(string raw)
     {
         var normalized = AppSettings.NormalizeProcessName(raw);
         if (string.IsNullOrEmpty(normalized))
         {
             return;
         }
-        if (!_coordinator.Settings.BlacklistedProcessNames.Any(x =>
-            string.Equals(AppSettings.NormalizeProcessName(x), normalized, StringComparison.OrdinalIgnoreCase)))
-        {
-            _coordinator.Settings.BlacklistedProcessNames.Add(normalized);
-            _coordinator.SaveSettings();
-            BlacklistListBox.ItemsSource = _coordinator.Settings.BlacklistedProcessNames.ToList();
-        }
-    }
-
-    private void OnRemoveBlacklistItemClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: string entry })
-        {
-            _coordinator.Settings.BlacklistedProcessNames.RemoveAll(x =>
-                string.Equals(x, entry, StringComparison.OrdinalIgnoreCase));
-            _coordinator.SaveSettings();
-            BlacklistListBox.ItemsSource = _coordinator.Settings.BlacklistedProcessNames.ToList();
-        }
-    }
-
-    private void OnRestoreDefaultBlacklistClick(object sender, RoutedEventArgs e)
-    {
-        _coordinator.Settings.BlacklistedProcessNames = [.. AppSettings.DefaultBlacklistedProcessNames];
+        _coordinator.Settings.AddCustomSupportedApp(normalized, enableImmediately: true);
         _coordinator.SaveSettings();
-        BlacklistListBox.ItemsSource = _coordinator.Settings.BlacklistedProcessNames.ToList();
+        RebuildSupportedAppsChecklist();
+    }
+
+    private void OnRemoveCustomAppClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: AppChecklistItem { CustomProcessName: string proc } })
+        {
+            _coordinator.Settings.RemoveCustomSupportedApp(proc);
+            _coordinator.SaveSettings();
+            RebuildSupportedAppsChecklist();
+        }
     }
 
     private void OnShowRunningAppsClick(object sender, RoutedEventArgs e)
@@ -576,13 +684,23 @@ public partial class SettingsWindow : Window
             {
                 var item = new MenuItem { Header = display };
                 var captured = procName;
-                item.Click += (_, _) => AddBlacklistEntry(captured);
+                item.Click += (_, _) => AddCustomAppEntry(captured);
                 menu.Items.Add(item);
             }
         }
 
         menu.PlacementTarget = RunningAppsButton;
         menu.IsOpen = true;
+    }
+
+    // MARK: - Tab 4 Handlers
+
+    private void OnContextFieldChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_isLoading) return;
+        _coordinator.Settings.GlobalGlossary = GlossaryBox.Text;
+        _coordinator.Settings.UserProfileContext = UserContextBox.Text;
+        _coordinator.SaveSettings();
     }
 
     private void OnLaunchAtLoginChanged(object sender, RoutedEventArgs e)

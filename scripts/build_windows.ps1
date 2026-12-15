@@ -3,7 +3,8 @@ param(
     [switch]$SkipTests,
     [switch]$SkipInstall,
     [switch]$SelfContained,
-    [switch]$OpenSettings
+    [switch]$OpenSettings,
+    [switch]$OpenApps
 )
 
 $ErrorActionPreference = 'Stop'
@@ -75,7 +76,9 @@ if (-not $SkipInstall) {
     }
 
     Write-Host "Launching $InstallExe..."
-    if ($OpenSettings) {
+    if ($OpenApps) {
+        Start-Process -FilePath $InstallExe -ArgumentList '--apps'
+    } elseif ($OpenSettings) {
         Start-Process -FilePath $InstallExe -ArgumentList '--settings'
     } else {
         Start-Process -FilePath $InstallExe

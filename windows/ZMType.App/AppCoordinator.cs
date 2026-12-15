@@ -430,7 +430,7 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         _currentCapture = null;
     }
 
-    public void OpenSettingsWindow()
+    public void OpenSettingsWindow(bool selectAppsTab = false)
     {
         DismissPanel(recordDismissed: false);
         if (_settingsWindow is null)
@@ -441,6 +441,11 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         else
         {
             _settingsWindow.RefreshFromSettings();
+        }
+
+        if (selectAppsTab)
+        {
+            _settingsWindow.SelectAppsTab();
         }
 
         if (_settingsWindow.WindowState == System.Windows.WindowState.Minimized)
@@ -617,7 +622,7 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
             onCopy: CopySuggestion,
             onRegenerate: Regenerate,
             onSelectTone: SwitchTone,
-            onOpenSettings: OpenSettingsWindow);
+            onOpenSettings: () => OpenSettingsWindow());
     }
 
     private void RegisterHotkey()

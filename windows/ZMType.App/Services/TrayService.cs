@@ -93,6 +93,10 @@ internal sealed class TrayService : IDisposable
 
         menu.Items.Add(new ToolStripSeparator());
 
+        var appsItem = new ToolStripMenuItem($"启用应用 ({s.EnabledAppsSummary})…");
+        appsItem.Click += (_, _) => _coordinator.OpenSettingsWindow(selectAppsTab: true);
+        menu.Items.Add(appsItem);
+
         var settingsItem = new ToolStripMenuItem("设置…");
         settingsItem.Click += (_, _) => _coordinator.OpenSettingsWindow();
         menu.Items.Add(settingsItem);

@@ -158,26 +158,60 @@ public static class HotkeyPresetExtensions
     };
 }
 
+public sealed record SupportedAppDefinition(
+    string Id,
+    string DisplayName,
+    string Category,
+    IReadOnlyList<string> ProcessNames)
+{
+    public string ProcessDisplayLabel => string.Join(" / ", ProcessNames);
+}
+
 public sealed class AppSettings
 {
-    public static readonly IReadOnlyList<string> DefaultBlacklistedProcessNames =
+    public static readonly IReadOnlyList<SupportedAppDefinition> SupportedApps =
     [
-        "WindowsTerminal",
-        "cmd",
-        "powershell",
-        "pwsh",
-        "conhost",
-        "mintty",
-        "wezterm-gui",
-        "alacritty",
-        "kitty",
-        "Hyper",
-        "1Password",
-        "KeePass",
-        "KeePassXC",
-        "Bitwarden",
-        "LastPass",
-        "CredentialUIBroker"
+        // 沟通聊天
+        new("slack", "Slack", "沟通聊天", ["slack"]),
+        new("teams", "Microsoft Teams", "沟通聊天", ["ms-teams", "Teams"]),
+        new("discord", "Discord", "沟通聊天", ["Discord"]),
+        new("wechat", "微信 / WeChat", "沟通聊天", ["WeChat", "Weixin"]),
+        new("feishu", "飞书 / Lark", "沟通聊天", ["Feishu", "Lark"]),
+        new("dingtalk", "钉钉 / DingTalk", "沟通聊天", ["DingTalk"]),
+        new("telegram", "Telegram", "沟通聊天", ["Telegram"]),
+        new("whatsapp", "WhatsApp", "沟通聊天", ["WhatsApp"]),
+        new("qq", "QQ", "沟通聊天", ["QQ"]),
+
+        // 浏览器
+        new("chrome", "Google Chrome", "浏览器", ["chrome"]),
+        new("edge", "Microsoft Edge", "浏览器", ["msedge"]),
+        new("firefox", "Mozilla Firefox", "浏览器", ["firefox"]),
+        new("brave", "Brave", "浏览器", ["brave"]),
+        new("arc", "Arc", "浏览器", ["Arc"]),
+
+        // 邮件与文档
+        new("outlook", "Microsoft Outlook", "邮件与文档", ["olk", "OUTLOOK"]),
+        new("notion", "Notion", "邮件与文档", ["Notion"]),
+        new("linear", "Linear", "邮件与文档", ["Linear"]),
+        new("obsidian", "Obsidian", "邮件与文档", ["Obsidian"]),
+        new("word", "Microsoft Word", "邮件与文档", ["WINWORD"]),
+        new("powerpoint", "Microsoft PowerPoint", "邮件与文档", ["POWERPNT"]),
+        new("wps", "WPS Office", "邮件与文档", ["wps"]),
+        new("notepad", "记事本 / Notepad", "邮件与文档", ["Notepad"]),
+
+        // 开发工具
+        new("vscode", "Visual Studio Code", "开发工具", ["Code"]),
+        new("cursor", "Cursor", "开发工具", ["Cursor"]),
+        new("visualstudio", "Visual Studio", "开发工具", ["devenv"]),
+        new("rider", "JetBrains Rider", "开发工具", ["rider64"]),
+        new("idea", "IntelliJ IDEA", "开发工具", ["idea64"]),
+        new("sublime", "Sublime Text", "开发工具", ["sublime_text"]),
+        new("notepadpp", "Notepad++", "开发工具", ["notepad++"])
+    ];
+
+    public static readonly IReadOnlyList<string> DefaultEnabledProcessNames =
+    [
+        "slack"
     ];
 
     public static readonly IReadOnlyList<string> DefaultOpenAIPresetModels =
@@ -224,10 +258,11 @@ public sealed class AppSettings
     public int MinEnglishWordsForAutoPolish { get; set; } = 3;
     public int MinChineseCharsForAutoTranslate { get; set; } = 2;
 
-    // Context & safety
+    // Context & opt-in app allowlist
     public string GlobalGlossary { get; set; } = string.Empty;
     public string UserProfileContext { get; set; } = string.Empty;
-    public List<string> BlacklistedProcessNames { get; set; } = [.. DefaultBlacklistedProcessNames];
+    public List<string> EnabledProcessNames { get; set; } = [.. DefaultEnabledProcessNames];
+    public List<string> CustomSupportedProcessNames { get; set; } = [];
 
     [JsonIgnore]
     public CustomApiProfile? ActiveProfile =>
@@ -340,7 +375,7 @@ public sealed class AppSettings
         _ => false
     };
 
-    public bool IsProcessBlacklisted(string? processName)
+    public bool IsProcessEnabledForAutoTrigger(string? processName)
     {
         var normalized = NormalizeProcessName(processName);
         if (string.IsNullOrEmpty(normalized))
@@ -349,10 +384,121 @@ public sealed class AppSettings
         }
         if (string.Equals(normalized, "ZMType", StringComparison.OrdinalIgnoreCase))
         {
-            return true;
+            return false;
         }
-        return BlacklistedProcessNames.Any(entry =>
+        return EnabledProcessNames.Any(entry =>
             string.Equals(NormalizeProcessName(entry), normalized, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public bool IsSupportedAppEnabled(SupportedAppDefinition app) =>
+        app.ProcessNames.Any(IsProcessEnabledForAutoTrigger);
+
+    public void SetSupportedAppEnabled(SupportedAppDefinition app, bool enabled)
+    {
+        foreach (var proc in app.ProcessNames)
+        {
+            SetProcessEnabled(proc, enabled);
+        }
+    }
+
+    public void SetProcessEnabled(string rawProcessName, bool enabled)
+    {
+        var normalized = NormalizeProcessName(rawProcessName);
+        if (string.IsNullOrEmpty(normalized)
+            || string.Equals(normalized, "ZMType", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (enabled)
+        {
+            if (!EnabledProcessNames.Any(x =>
+                string.Equals(NormalizeProcessName(x), normalized, StringComparison.OrdinalIgnoreCase)))
+            {
+                EnabledProcessNames.Add(normalized);
+            }
+        }
+        else
+        {
+            EnabledProcessNames.RemoveAll(x =>
+                string.Equals(NormalizeProcessName(x), normalized, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    public void AddCustomSupportedApp(string rawProcessName, bool enableImmediately = true)
+    {
+        var normalized = NormalizeProcessName(rawProcessName);
+        if (string.IsNullOrEmpty(normalized)
+            || string.Equals(normalized, "ZMType", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var builtin = SupportedApps.FirstOrDefault(app =>
+            app.ProcessNames.Any(p => string.Equals(NormalizeProcessName(p), normalized, StringComparison.OrdinalIgnoreCase)));
+        if (builtin is not null)
+        {
+            if (enableImmediately)
+            {
+                SetSupportedAppEnabled(builtin, true);
+            }
+            return;
+        }
+
+        if (!CustomSupportedProcessNames.Any(x =>
+            string.Equals(NormalizeProcessName(x), normalized, StringComparison.OrdinalIgnoreCase)))
+        {
+            CustomSupportedProcessNames.Add(normalized);
+        }
+
+        if (enableImmediately)
+        {
+            SetProcessEnabled(normalized, true);
+        }
+    }
+
+    public void RemoveCustomSupportedApp(string rawProcessName)
+    {
+        var normalized = NormalizeProcessName(rawProcessName);
+        if (string.IsNullOrEmpty(normalized))
+        {
+            return;
+        }
+        CustomSupportedProcessNames.RemoveAll(x =>
+            string.Equals(NormalizeProcessName(x), normalized, StringComparison.OrdinalIgnoreCase));
+        SetProcessEnabled(normalized, false);
+    }
+
+    [JsonIgnore]
+    public string EnabledAppsSummary
+    {
+        get
+        {
+            var names = new List<string>();
+            foreach (var app in SupportedApps)
+            {
+                if (IsSupportedAppEnabled(app))
+                {
+                    names.Add(app.DisplayName);
+                }
+            }
+            foreach (var custom in CustomSupportedProcessNames)
+            {
+                if (IsProcessEnabledForAutoTrigger(custom))
+                {
+                    names.Add(custom);
+                }
+            }
+            if (names.Count == 0)
+            {
+                return "未勾选任何应用";
+            }
+            if (names.Count <= 2)
+            {
+                return string.Join("、", names);
+            }
+            return $"{names[0]}、{names[1]} 等 {names.Count} 个";
+        }
     }
 
     public static string NormalizeProcessName(string? raw)
@@ -393,7 +539,8 @@ public sealed class AppSettings
         MinChineseCharsForAutoTranslate = MinChineseCharsForAutoTranslate,
         GlobalGlossary = GlobalGlossary,
         UserProfileContext = UserProfileContext,
-        BlacklistedProcessNames = [.. BlacklistedProcessNames]
+        EnabledProcessNames = [.. EnabledProcessNames],
+        CustomSupportedProcessNames = [.. CustomSupportedProcessNames]
     };
 
     public static string AppDataDirectory =>
@@ -450,7 +597,8 @@ public sealed class AppSettings
     {
         OpenAIPresetModels ??= [.. DefaultOpenAIPresetModels];
         CustomProfiles ??= [];
-        BlacklistedProcessNames ??= [.. DefaultBlacklistedProcessNames];
+        EnabledProcessNames ??= [.. DefaultEnabledProcessNames];
+        CustomSupportedProcessNames ??= [];
         OpenAIBaseUrl ??= "https://api.openai.com/v1";
         OpenAIApiKey ??= string.Empty;
         OpenAIModel ??= "gpt-4o-mini";
