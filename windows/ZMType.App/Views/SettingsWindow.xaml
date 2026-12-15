@@ -1,0 +1,569 @@
+<Window x:Class="ZMType.App.Views.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="ZMType 设置"
+        Width="590"
+        Height="640"
+        MinWidth="540"
+        MinHeight="560"
+        WindowStartupLocation="CenterScreen"
+        Background="#F8FAFC"
+        FontFamily="Segoe UI Variable, Microsoft YaHei UI, Segoe UI"
+        Icon="pack://application:,,,/Resources/AppIcon.ico">
+    <Window.Resources>
+        <Style x:Key="CardBorderStyle" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="#E2E8F0"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="16,14"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+        </Style>
+
+        <Style x:Key="SectionHeaderStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="#0F172A"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
+        </Style>
+
+        <Style x:Key="FieldLabelStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="#475569"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+
+        <Style x:Key="HintTextStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="Foreground" Value="#64748B"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+
+        <Style x:Key="InputBoxStyle" TargetType="TextBox">
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="BorderBrush" Value="#CBD5E1"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+
+        <Style x:Key="SecretBoxStyle" TargetType="PasswordBox">
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="BorderBrush" Value="#CBD5E1"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+
+        <Style x:Key="PrimaryBtnStyle" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Padding" Value="14,6"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Background" Value="#2563EB"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#1D4ED8"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SecondaryBtnStyle" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="#1E293B"/>
+            <Setter Property="Background" Value="#F1F5F9"/>
+            <Setter Property="BorderBrush" Value="#CBD5E1"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#E2E8F0"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="StepperBtnStyle" TargetType="Button" BasedOn="{StaticResource SecondaryBtnStyle}">
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="14">
+        <TabControl Background="Transparent" BorderThickness="0">
+            <!-- Tab 1: Model & API -->
+            <TabItem Header="  模型配置  " FontSize="13">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="2,10,4,4">
+                    <StackPanel>
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel>
+                                <TextBlock Text="翻译与润色引擎" Style="{StaticResource SectionHeaderStyle}"/>
+
+                                <TextBlock Text="AI 服务" Style="{StaticResource FieldLabelStyle}"/>
+                                <ComboBox x:Name="EngineComboBox"
+                                          Padding="8,6"
+                                          FontSize="12.5"
+                                          Margin="0,0,0,14"
+                                          SelectionChanged="OnEngineChanged"/>
+
+                                <!-- OpenAI-Compatible Section -->
+                                <StackPanel x:Name="OpenAISection">
+                                    <TextBlock Text="配置方案（仅保存在本机私有配置文件）" Style="{StaticResource FieldLabelStyle}"/>
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox x:Name="ProfileComboBox"
+                                                  Grid.Column="0"
+                                                  Padding="8,6"
+                                                  FontSize="12.5"
+                                                  SelectionChanged="OnProfileSelectionChanged"/>
+                                        <Button Grid.Column="1"
+                                                Content="＋ 保存方案"
+                                                Style="{StaticResource SecondaryBtnStyle}"
+                                                Margin="6,0,0,0"
+                                                ToolTip="将当前网关、Key 和模型保存为一个新的配置方案"
+                                                Click="OnToggleAddProfileClick"/>
+                                        <Button x:Name="DeleteProfileButton"
+                                                Grid.Column="2"
+                                                Content="删除"
+                                                Style="{StaticResource SecondaryBtnStyle}"
+                                                Margin="6,0,0,0"
+                                                ToolTip="删除当前选中的配置方案"
+                                                Click="OnDeleteProfileClick"/>
+                                    </Grid>
+
+                                    <!-- Add Profile Inline Row -->
+                                    <Grid x:Name="AddProfileRow" Visibility="Collapsed" Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="NewProfileNameBox"
+                                                 Grid.Column="0"
+                                                 Style="{StaticResource InputBoxStyle}"
+                                                 ToolTip="方案名称（如：公司代理 / DeepSeek / OpenAI）"/>
+                                        <Button Grid.Column="1"
+                                                Content="保存"
+                                                Style="{StaticResource PrimaryBtnStyle}"
+                                                Margin="6,0,0,0"
+                                                Click="OnSaveNewProfileClick"/>
+                                    </Grid>
+
+                                    <TextBlock Text="Base URL" Style="{StaticResource FieldLabelStyle}"/>
+                                    <TextBox x:Name="OpenAIBaseUrlBox"
+                                             Style="{StaticResource InputBoxStyle}"
+                                             Margin="0,0,0,10"
+                                             TextChanged="OnOpenAIFieldChanged"/>
+
+                                    <TextBlock Text="API Key" Style="{StaticResource FieldLabelStyle}"/>
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <PasswordBox x:Name="OpenAIApiKeyPasswordBox"
+                                                     Grid.Column="0"
+                                                     Style="{StaticResource SecretBoxStyle}"
+                                                     PasswordChanged="OnOpenAIPasswordChanged"/>
+                                        <TextBox x:Name="OpenAIApiKeyPlainBox"
+                                                 Grid.Column="0"
+                                                 Style="{StaticResource InputBoxStyle}"
+                                                 Visibility="Collapsed"
+                                                 TextChanged="OnOpenAIPlainKeyChanged"/>
+                                        <Button x:Name="OpenAIRevealButton"
+                                                Grid.Column="1"
+                                                Content="显示"
+                                                Style="{StaticResource SecondaryBtnStyle}"
+                                                Margin="6,0,0,0"
+                                                Click="OnToggleRevealSecretClick"/>
+                                    </Grid>
+
+                                    <TextBlock Text="Model" Style="{StaticResource FieldLabelStyle}"/>
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="OpenAIModelBox"
+                                                 Grid.Column="0"
+                                                 Style="{StaticResource InputBoxStyle}"
+                                                 TextChanged="OnOpenAIFieldChanged"/>
+                                        <Button x:Name="PresetModelsButton"
+                                                Grid.Column="1"
+                                                Content="常用模型 ▾"
+                                                Style="{StaticResource SecondaryBtnStyle}"
+                                                Margin="6,0,0,0"
+                                                Click="OnShowPresetModelsClick"/>
+                                    </Grid>
+
+                                    <TextBlock Text="支持 OpenAI、DeepSeek（https://api.deepseek.com/v1）、OpenRouter、企业内部 OpenAI 兼容代理等，可保存多套配置方案一键切换。"
+                                               Style="{StaticResource HintTextStyle}"/>
+                                </StackPanel>
+
+                                <!-- Anthropic Claude Section -->
+                                <StackPanel x:Name="AnthropicSection" Visibility="Collapsed">
+                                    <TextBlock Text="Base URL" Style="{StaticResource FieldLabelStyle}"/>
+                                    <TextBox x:Name="AnthropicBaseUrlBox"
+                                             Style="{StaticResource InputBoxStyle}"
+                                             Margin="0,0,0,10"
+                                             TextChanged="OnAnthropicFieldChanged"/>
+
+                                    <TextBlock Text="Anthropic API Key" Style="{StaticResource FieldLabelStyle}"/>
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <PasswordBox x:Name="AnthropicApiKeyPasswordBox"
+                                                     Grid.Column="0"
+                                                     Style="{StaticResource SecretBoxStyle}"
+                                                     PasswordChanged="OnAnthropicPasswordChanged"/>
+                                        <TextBox x:Name="AnthropicApiKeyPlainBox"
+                                                 Grid.Column="0"
+                                                 Style="{StaticResource InputBoxStyle}"
+                                                 Visibility="Collapsed"
+                                                 TextChanged="OnAnthropicPlainKeyChanged"/>
+                                        <Button x:Name="AnthropicRevealButton"
+                                                Grid.Column="1"
+                                                Content="显示"
+                                                Style="{StaticResource SecondaryBtnStyle}"
+                                                Margin="6,0,0,0"
+                                                Click="OnToggleRevealSecretClick"/>
+                                    </Grid>
+
+                                    <TextBlock Text="Model" Style="{StaticResource FieldLabelStyle}"/>
+                                    <TextBox x:Name="AnthropicModelBox"
+                                             Style="{StaticResource InputBoxStyle}"
+                                             Margin="0,0,0,10"
+                                             TextChanged="OnAnthropicFieldChanged"/>
+
+                                    <TextBlock Text="示例模型：claude-sonnet-4-5 / claude-haiku-4-5"
+                                               Style="{StaticResource HintTextStyle}"/>
+                                </StackPanel>
+
+                                <!-- Ollama Section -->
+                                <StackPanel x:Name="OllamaSection" Visibility="Collapsed">
+                                    <TextBlock Text="Ollama 地址" Style="{StaticResource FieldLabelStyle}"/>
+                                    <TextBox x:Name="OllamaBaseUrlBox"
+                                             Style="{StaticResource InputBoxStyle}"
+                                             Margin="0,0,0,10"
+                                             TextChanged="OnOllamaFieldChanged"/>
+
+                                    <TextBlock Text="Model" Style="{StaticResource FieldLabelStyle}"/>
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="OllamaModelBox"
+                                                 Grid.Column="0"
+                                                 Style="{StaticResource InputBoxStyle}"
+                                                 TextChanged="OnOllamaFieldChanged"/>
+                                        <Button x:Name="OllamaModelsMenuButton"
+                                                Grid.Column="1"
+                                                Content="已装模型 ▾"
+                                                Style="{StaticResource SecondaryBtnStyle}"
+                                                Margin="6,0,0,0"
+                                                Visibility="Collapsed"
+                                                Click="OnShowOllamaModelsClick"/>
+                                        <Button x:Name="RefreshOllamaButton"
+                                                Grid.Column="2"
+                                                Content="刷新列表"
+                                                Style="{StaticResource SecondaryBtnStyle}"
+                                                Margin="6,0,0,0"
+                                                Click="OnRefreshOllamaClick"/>
+                                    </Grid>
+
+                                    <TextBlock x:Name="OllamaStatusText"
+                                               Style="{StaticResource HintTextStyle}"
+                                               Margin="0,0,0,6"
+                                               Visibility="Collapsed"/>
+
+                                    <TextBlock Text="本机安装 Ollama 后即可离线免费使用，推荐 qwen2.5:7b 或 gemma3:4b。"
+                                               Style="{StaticResource HintTextStyle}"/>
+                                </StackPanel>
+
+                                <!-- Connection test -->
+                                <Border Height="1" Background="#E2E8F0" Margin="0,14,0,12"/>
+                                <StackPanel>
+                                    <Button x:Name="TestConnectionButton"
+                                            Content="测试当前引擎连接"
+                                            Style="{StaticResource PrimaryBtnStyle}"
+                                            HorizontalAlignment="Left"
+                                            Click="OnTestConnectionClick"/>
+
+                                    <Border x:Name="TestResultBorder"
+                                            Visibility="Collapsed"
+                                            CornerRadius="8"
+                                            Padding="10,8"
+                                            Margin="0,10,0,0">
+                                        <TextBox x:Name="TestResultText"
+                                                 IsReadOnly="True"
+                                                 BorderThickness="0"
+                                                 Background="Transparent"
+                                                 TextWrapping="Wrap"
+                                                 FontSize="12"/>
+                                    </Border>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock x:Name="ConfigPathHintText"
+                                   Style="{StaticResource HintTextStyle}"
+                                   FontSize="11"
+                                   Margin="4,0,4,0"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Tab 2: Trigger & Interaction -->
+            <TabItem Header="  触发与交互  " FontSize="13">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="2,10,4,4">
+                    <StackPanel>
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel>
+                                <TextBlock Text="触发方式" Style="{StaticResource SectionHeaderStyle}"/>
+
+                                <TextBlock Text="全局快捷键（全应用通用）" Style="{StaticResource FieldLabelStyle}"/>
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="HotkeyComboBox"
+                                              Grid.Column="0"
+                                              Padding="8,6"
+                                              FontSize="12.5"
+                                              SelectionChanged="OnHotkeyChanged"/>
+                                    <TextBlock x:Name="HotkeyStatusText"
+                                               Grid.Column="1"
+                                               VerticalAlignment="Center"
+                                               FontSize="11.5"
+                                               Margin="10,0,0,0"/>
+                                </Grid>
+
+                                <CheckBox x:Name="AutoTriggerCheckBox"
+                                          Content="打字停顿后自动弹出浮窗"
+                                          FontSize="13"
+                                          Margin="0,10,0,10"
+                                          Click="OnTriggerPreferenceChanged"/>
+
+                                <Grid Margin="0,0,0,4">
+                                    <TextBlock Text="停顿触发时长" FontSize="12.5" Foreground="#334155"/>
+                                    <TextBlock x:Name="PauseDelayValueText"
+                                               Text="1.0 秒"
+                                               FontFamily="Consolas"
+                                               FontSize="12"
+                                               Foreground="#64748B"
+                                               HorizontalAlignment="Right"/>
+                                </Grid>
+                                <Slider x:Name="PauseDelaySlider"
+                                        Minimum="0.5"
+                                        Maximum="2.5"
+                                        TickFrequency="0.1"
+                                        IsSnapToTickEnabled="True"
+                                        ValueChanged="OnPauseDelayChanged"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel>
+                                <TextBlock Text="翻译与润色偏好" Style="{StaticResource SectionHeaderStyle}"/>
+
+                                <TextBlock Text="默认英文语气" Style="{StaticResource FieldLabelStyle}"/>
+                                <ComboBox x:Name="DefaultToneComboBox"
+                                          Padding="8,6"
+                                          FontSize="12.5"
+                                          Margin="0,0,0,12"
+                                          SelectionChanged="OnDefaultToneChanged"/>
+
+                                <CheckBox x:Name="AutoPolishEnglishCheckBox"
+                                          Content="自动润色纯英文输入（停顿触发时）"
+                                          FontSize="13"
+                                          Margin="0,0,0,12"
+                                          Click="OnTriggerPreferenceChanged"/>
+
+                                <Grid Margin="0,0,0,10">
+                                    <TextBlock Text="停顿自动翻译最少中文字数" FontSize="12.5" Foreground="#334155" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button Content="−" Style="{StaticResource StepperBtnStyle}" Click="OnDecMinZhClick"/>
+                                        <TextBlock x:Name="MinZhValueText" Width="32" TextAlignment="Center" VerticalAlignment="Center" FontFamily="Consolas" FontSize="13"/>
+                                        <Button Content="+" Style="{StaticResource StepperBtnStyle}" Click="OnIncMinZhClick"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,12">
+                                    <TextBlock Text="停顿自动润色最少英文单词数" FontSize="12.5" Foreground="#334155" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button Content="−" Style="{StaticResource StepperBtnStyle}" Click="OnDecMinEnClick"/>
+                                        <TextBlock x:Name="MinEnValueText" Width="32" TextAlignment="Center" VerticalAlignment="Center" FontFamily="Consolas" FontSize="13"/>
+                                        <Button Content="+" Style="{StaticResource StepperBtnStyle}" Click="OnIncMinEnClick"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <CheckBox x:Name="PreferPasteCheckBox"
+                                          Content="始终通过剪贴板粘贴回填（保留 Ctrl+Z 撤销并兼容富文本）"
+                                          FontSize="12.5"
+                                          Click="OnTriggerPreferenceChanged"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Tab 3: Glossary & Safety -->
+            <TabItem Header="  术语与安全  " FontSize="13">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="2,10,4,4">
+                    <StackPanel>
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel>
+                                <TextBlock Text="全局常用术语表" Style="{StaticResource SectionHeaderStyle}"/>
+                                <TextBlock Text="填写项目名、人名、技术缩写等，翻译与润色时自动保持准确拼写。"
+                                           Style="{StaticResource HintTextStyle}"
+                                           Margin="0,0,0,6"/>
+                                <TextBox x:Name="GlossaryBox"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         Height="74"
+                                         VerticalScrollBarVisibility="Auto"
+                                         Padding="8,6"
+                                         FontSize="12.5"
+                                         BorderBrush="#CBD5E1"
+                                         BorderThickness="1"
+                                         TextChanged="OnContextFieldChanged"/>
+                                <TextBlock Text="示例：API / SDK / CI = Continuous Integration / PR = Pull Request"
+                                           FontSize="11"
+                                           Foreground="#94A3B8"
+                                           Margin="0,4,0,10"/>
+
+                                <TextBlock Text="我的背景 / 角色（可选，如：游戏客户端程序，日常在 Slack 跨国协作）"
+                                           Style="{StaticResource FieldLabelStyle}"/>
+                                <TextBox x:Name="UserContextBox"
+                                         Style="{StaticResource InputBoxStyle}"
+                                         TextChanged="OnContextFieldChanged"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel>
+                                <TextBlock Text="自动监听黑名单（密码框始终强制跳过）" Style="{StaticResource SectionHeaderStyle}"/>
+
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="NewBlacklistProcessBox"
+                                             Grid.Column="0"
+                                             Style="{StaticResource InputBoxStyle}"
+                                             ToolTip="输入进程名（如 WindowsTerminal 或 cmd）"/>
+                                    <Button Grid.Column="1"
+                                            Content="添加"
+                                            Style="{StaticResource SecondaryBtnStyle}"
+                                            Margin="6,0,0,0"
+                                            Click="OnAddBlacklistClick"/>
+                                    <Button x:Name="RunningAppsButton"
+                                            Grid.Column="2"
+                                            Content="从已运行程序选择 ▾"
+                                            Style="{StaticResource SecondaryBtnStyle}"
+                                            Margin="6,0,0,0"
+                                            Click="OnShowRunningAppsClick"/>
+                                </Grid>
+
+                                <ListBox x:Name="BlacklistListBox"
+                                         Height="120"
+                                         BorderBrush="#CBD5E1"
+                                         BorderThickness="1"
+                                         Margin="0,0,0,8">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="2">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0"
+                                                           Text="{Binding}"
+                                                           FontFamily="Consolas"
+                                                           FontSize="12"
+                                                           VerticalAlignment="Center"/>
+                                                <Button Grid.Column="1"
+                                                        Content="✕"
+                                                        Tag="{Binding}"
+                                                        Cursor="Hand"
+                                                        Padding="6,1"
+                                                        FontSize="10.5"
+                                                        Background="Transparent"
+                                                        BorderThickness="0"
+                                                        Foreground="#64748B"
+                                                        Click="OnRemoveBlacklistItemClick"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+
+                                <Button Content="恢复默认黑名单"
+                                        Style="{StaticResource SecondaryBtnStyle}"
+                                        HorizontalAlignment="Left"
+                                        Click="OnRestoreDefaultBlacklistClick"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel>
+                                <TextBlock Text="系统集成" Style="{StaticResource SectionHeaderStyle}"/>
+                                <CheckBox x:Name="LaunchAtLoginCheckBox"
+                                          Content="登录 Windows 时自动启动 ZMType"
+                                          FontSize="13"
+                                          Click="OnLaunchAtLoginChanged"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</Window>

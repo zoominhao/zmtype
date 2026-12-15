@@ -1,3 +1,7 @@
 .build/
 dist/
 .DS_Store
+windows/**/bin/
+windows/**/obj/
+.vs/
+*.user
