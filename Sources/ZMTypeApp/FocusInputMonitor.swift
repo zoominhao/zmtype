@@ -15,6 +15,7 @@ enum KeyInterceptDecision {
 @MainActor
 final class FocusInputMonitor {
     var onPauseTriggered: (() -> Void)?
+    var onPauseCancelled: (() -> Void)?
     var onUserActivityChanged: (() -> Void)?
     var onForegroundAppChanged: (() -> Void)?
     var onPotentialMessageSubmitOrSwitch: (() -> Void)?
@@ -54,6 +55,7 @@ final class FocusInputMonitor {
                 return
             }
             Task { @MainActor [weak self] in
+                self?.cancelPendingPause()
                 self?.onForegroundAppChanged?()
                 self?.attachAXObserver(to: app)
             }
@@ -95,6 +97,7 @@ final class FocusInputMonitor {
     }
 
     func cancelPendingPause() {
+        onPauseCancelled?()
         debounceWorkItem?.cancel()
         debounceWorkItem = nil
         selectionWorkItem?.cancel()
@@ -111,6 +114,7 @@ final class FocusInputMonitor {
                 guard let self else { return }
                 switch type {
                 case .leftMouseDown:
+                    self.cancelPendingPause()
                     self.mouseDownLocation = loc
                     if self.isPointInsideBadge?(loc) != true {
                         self.onDismissSelectionBadge?()
@@ -215,11 +219,12 @@ final class FocusInputMonitor {
 
     private func schedulePauseCheck() {
         debounceWorkItem?.cancel()
+        onPauseCancelled?()
         guard shouldMonitorAutoTrigger?() == true else { return }
 
-        let delay = max(0.35, pauseDelayProvider?() ?? 1.0)
+        let delay = pauseDelayProvider?() ?? 1.0
         let work = DispatchWorkItem { [weak self] in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.onPauseTriggered?()
             }
         }
@@ -308,6 +313,8 @@ final class FocusInputMonitor {
                         } else if !flags.contains(.command) && !flags.contains(.control) {
                             self.onPanelKeyDecision?(.userTypedWhilePanelVisible)
                         }
+                    } else if [36, 48, 53, 76, 123, 124, 125, 126].contains(keyCode) {
+                        self.cancelPendingPause()
                     } else if !flags.contains(.command) && !flags.contains(.control) {
                         self.schedulePauseCheck()
                     }
@@ -388,6 +395,13 @@ final class FocusInputMonitor {
 
     private func handlePassiveTypingKey(keyCode: Int64, flags: CGEventFlags) {
         onDismissSelectionBadge?()
+        if keyCode == 48 || keyCode == 36 || keyCode == 76 {
+            cancelPendingPause()
+            if keyCode != 48 && !flags.contains(.maskShift) {
+                onPotentialMessageSubmitOrSwitch?()
+            }
+            return
+        }
         // Ignore pure command/control shortcuts except Cmd+V (paste)
         if flags.contains(.maskCommand) && keyCode != 9 {
             return
@@ -395,14 +409,8 @@ final class FocusInputMonitor {
         if flags.contains(.maskControl) {
             return
         }
-        // Plain Return (36 / 76 without Shift) likely sent a chat message -> notify pause scope check
-        if (keyCode == 36 || keyCode == 76) && !flags.contains(.maskShift) {
-            cancelPendingPause()
-            onPotentialMessageSubmitOrSwitch?()
-            return
-        }
-        // Ignore Escape, Shift+Return, arrow navigation keys
-        let ignoredKeyCodes: Set<Int64> = [36, 53, 76, 123, 124, 125, 126]
+        // Ignore Escape and arrow navigation keys
+        let ignoredKeyCodes: Set<Int64> = [53, 123, 124, 125, 126]
         if ignoredKeyCodes.contains(keyCode) {
             cancelPendingPause()
             return

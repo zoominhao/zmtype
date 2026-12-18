@@ -193,7 +193,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
                     <TextBlock Text="停顿自动浮窗" FontSize="13" FontWeight="Medium" Foreground="#0F172A"/>
-                    <TextBlock x:Name="PauseHintText" Text="打字停顿 1.0 秒后自动提示" FontSize="11" Foreground="#64748B"/>
+                    <TextBlock x:Name="PauseHintText" FontSize="11" Foreground="#64748B"/>
                 </StackPanel>
                 <CheckBox x:Name="AutoTriggerCheckBox"
                           Grid.Column="1"

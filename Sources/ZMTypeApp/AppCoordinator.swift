@@ -61,6 +61,7 @@ final class AppCoordinator: ObservableObject {
     private var pendingBadgeCapture: CapturedInput?
     private var pendingBadgeTaskKind: TextTaskKind = .translateEnToZh
     private var activeTask: Task<Void, Never>?
+    private var requestID = UUID()
     private var permissionTimer: Timer?
     private var quotedReplyContextAt: Date = .distantPast
     private let quotedContextTTL: TimeInterval = 600
@@ -114,6 +115,7 @@ final class AppCoordinator: ObservableObject {
     }
 
     func saveSettings() {
+        focusMonitor.cancelPendingPause()
         settings.save()
         cache.removeAll()
         cacheOrder.removeAll()
@@ -261,18 +263,31 @@ final class AppCoordinator: ObservableObject {
         selectionBadgeController?.hide()
     }
 
+    private func cancelBackgroundRequest() {
+        guard !panelState.isVisible else { return }
+        activeTask?.cancel()
+        activeTask = nil
+        currentCapture = nil
+    }
+
+    private func currentInput(matching source: CapturedInput) -> CapturedInput? {
+        guard settings.autoTriggerEnabled, !panelState.isVisible, !isPerformingSyntheticOperation,
+              let input = AccessibilityTextAccessor.shared.capturePassiveFromAX(settings: settings),
+              input.appPID == source.appPID, input.windowTitle == source.windowTitle,
+              input.elementSignature == source.elementSignature, input.mode == source.mode,
+              input.text == source.text else { return nil }
+        return input
+    }
+
     private func triggerFromPause() {
         guard settings.autoTriggerEnabled,
+              !panelState.isVisible,
               !isPerformingSyntheticOperation,
               accessibilityTrusted else {
             return
         }
 
-        // Anti-loop cooldown after a replacement
-        if Date().timeIntervalSince(lastReplacedAt) < 1.8 {
-            return
-        }
-
+        let started = Date()
         guard let capture = AccessibilityTextAccessor.shared.capturePassiveFromAX(settings: settings) else {
             if pausedInputScope != nil {
                 checkAndInvalidatePauseScope()
@@ -280,6 +295,23 @@ final class AppCoordinator: ObservableObject {
             return
         }
 
+        // Both deadlines start at the last edit. Only read the input after the shorter delay.
+        let elapsed = settings.firstPauseCheckSec + max(0, Date().timeIntervalSince(started))
+        let remaining = settings.remainingPauseSec(for: capture.text, elapsed: elapsed)
+        if remaining > 0 {
+            activeTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+                guard !Task.isCancelled, let self, let latest = self.currentInput(matching: capture) else { return }
+                self.activeTask = nil
+                self.processPausedInput(latest)
+            }
+        } else {
+            processPausedInput(capture)
+        }
+    }
+
+    private func processPausedInput(_ capture: CapturedInput) {
+        guard Date().timeIntervalSince(lastReplacedAt) >= 1.8 else { return }
         if let paused = pausedInputScope {
             if isSameConversationScope(paused, pid: capture.appPID, windowTitle: capture.windowTitle, elementSignature: capture.elementSignature) {
                 return
@@ -296,10 +328,6 @@ final class AppCoordinator: ObservableObject {
         if TextClassifier.isPracticallyEqual(trimmed, lastDismissedSourceText) {
             return
         }
-        if panelState.isVisible && TextClassifier.isPracticallyEqual(trimmed, panelState.sourceText) {
-            return
-        }
-
         let outcome = TextClassifier.classify(trimmed, isManualTrigger: false, settings: settings)
         guard case .process(let taskKind) = outcome else {
             return
@@ -307,7 +335,7 @@ final class AppCoordinator: ObservableObject {
 
         panelState.isAdvancedExpanded = false
         panelState.extraContext = ""
-        presentAndProcess(capture: capture, taskKind: taskKind, tone: settings.defaultTone, extraContext: "", bypassCache: false)
+        presentAndProcess(capture: capture, taskKind: taskKind, tone: settings.defaultTone, extraContext: "", bypassCache: false, showWhenComplete: true)
     }
 
     // MARK: - Panel Actions
@@ -545,9 +573,12 @@ final class AppCoordinator: ObservableObject {
         taskKind: TextTaskKind,
         tone: WritingTone,
         extraContext: String,
-        bypassCache: Bool
+        bypassCache: Bool,
+        showWhenComplete: Bool = false
     ) {
         activeTask?.cancel()
+        let id = UUID()
+        requestID = id
         currentCapture = capture
 
         let normalizedContext = extraContext.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -586,12 +617,21 @@ final class AppCoordinator: ObservableObject {
         }
 
         panelState.outputText = ""
-        panelState.isStreaming = true
-        panelState.isVisible = true
-        panelController?.show(near: capture.anchorCocoaRect)
+        panelState.isStreaming = !showWhenComplete
+        if !showWhenComplete {
+            panelState.isVisible = true
+            panelController?.show(near: capture.anchorCocoaRect)
+        }
 
         let settingsSnapshot = settings
         let textSnapshot = capture.text
+        let streamPreview: @Sendable (String) -> Void = { [weak self] partial in
+            Task { @MainActor [weak self] in
+                guard let self, self.requestID == id, self.panelState.isVisible, self.panelState.isStreaming else { return }
+                self.panelState.outputText = partial
+                self.panelController?.resizeToFit(near: capture.anchorCocoaRect)
+            }
+        }
 
         activeTask = Task { [weak self] in
             guard let self else { return }
@@ -602,28 +642,39 @@ final class AppCoordinator: ObservableObject {
                     tone: tone,
                     settings: settingsSnapshot,
                     extraContext: combinedContext,
-                    onPartial: { [weak self] partial in
-                        Task { @MainActor [weak self] in
-                            guard let self, !Task.isCancelled else { return }
-                            self.panelState.outputText = partial
-                            self.panelController?.resizeToFit(near: capture.anchorCocoaRect)
-                        }
-                    }
+                    onPartial: showWhenComplete ? nil : streamPreview
                 )
 
                 guard !Task.isCancelled else { return }
+                if showWhenComplete {
+                    guard let latest = self.currentInput(matching: capture) else {
+                        self.cancelBackgroundRequest()
+                        return
+                    }
+                    self.currentCapture = latest
+                }
                 self.storeCache(key: cacheKey, result: result)
                 self.panelState.outputText = result.outputText
                 self.panelState.isStreaming = false
                 self.panelState.latencyMs = result.latencyMs
                 self.panelState.engineLabel = result.engineLabel
                 self.panelState.isNoChangeNeeded = (taskKind == .polishEn && TextClassifier.isPracticallyEqual(result.outputText, textSnapshot))
-                self.panelController?.resizeToFit(near: capture.anchorCocoaRect)
+                if showWhenComplete {
+                    self.panelState.isVisible = true
+                    self.panelController?.show(near: self.currentCapture?.anchorCocoaRect)
+                } else {
+                    self.panelController?.resizeToFit(near: capture.anchorCocoaRect)
+                }
                 self.lastStatusMessage = "\(taskKind.badgeLabel) · \(result.latencyMs) ms"
             } catch is CancellationError {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
+                if showWhenComplete {
+                    self.cancelBackgroundRequest()
+                    self.lastStatusMessage = "自动处理失败，请用快捷键重试"
+                    return
+                }
                 self.panelState.isStreaming = false
                 self.panelState.errorMessage = error.localizedDescription
                 self.panelController?.resizeToFit(near: capture.anchorCocoaRect)
@@ -698,14 +749,17 @@ final class AppCoordinator: ObservableObject {
     private func setupFocusMonitor() {
         focusMonitor.shouldMonitorAutoTrigger = { [weak self] in
             guard let self else { return false }
-            return self.settings.autoTriggerEnabled && !self.isPerformingSyntheticOperation
+            return self.settings.autoTriggerEnabled && !self.isPerformingSyntheticOperation && !self.panelState.isVisible
         }
         focusMonitor.shouldMonitorSelectionTrigger = { [weak self] in
             guard let self else { return false }
             return self.settings.selectionTriggerMode != .hotkeyOnly && !self.isPerformingSyntheticOperation
         }
         focusMonitor.pauseDelayProvider = { [weak self] in
-            self?.settings.pauseDelaySec ?? 1.0
+            self?.settings.firstPauseCheckSec ?? 1.0
+        }
+        focusMonitor.onPauseCancelled = { [weak self] in
+            self?.cancelBackgroundRequest()
         }
         focusMonitor.isPanelVisible = { [weak self] in
             self?.panelState.isVisible ?? false

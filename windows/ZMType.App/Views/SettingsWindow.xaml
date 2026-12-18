@@ -550,15 +550,15 @@
                                 </Grid>
 
                                 <CheckBox x:Name="AutoTriggerCheckBox"
-                                          Content="打字停顿后自动弹出浮窗"
+                                          Content="停顿后在后台翻译或润色，完成后弹出浮窗"
                                           FontSize="13"
                                           Margin="0,10,0,10"
                                           Click="OnTriggerPreferenceChanged"/>
 
                                 <Grid Margin="0,0,0,4">
-                                    <TextBlock Text="停顿触发时长" FontSize="12.5" Foreground="#334155"/>
+                                    <TextBlock Text="普通停顿后等待" FontSize="12.5" Foreground="#334155"/>
                                     <TextBlock x:Name="PauseDelayValueText"
-                                               Text="1.0 秒"
+                                               Text="3.0 秒"
                                                FontFamily="Consolas"
                                                FontSize="12"
                                                Foreground="#64748B"
@@ -566,9 +566,18 @@
                                 </Grid>
                                 <Slider x:Name="PauseDelaySlider"
                                         Minimum="0.5"
-                                        Maximum="2.5"
+                                        Maximum="15"
                                         TickFrequency="0.1"
                                         IsSnapToTickEnabled="True"
+                                        ValueChanged="OnPauseDelayChanged"/>
+                                <Grid Margin="0,10,0,4">
+                                    <TextBlock Text="句末标点后等待（中英文句号、感叹号、问号）" FontSize="12.5" Foreground="#334155"/>
+                                    <TextBlock x:Name="PeriodPauseDelayValueText" Text="1.0 秒"
+                                               FontFamily="Consolas" FontSize="12" Foreground="#64748B"
+                                               HorizontalAlignment="Right"/>
+                                </Grid>
+                                <Slider x:Name="PeriodPauseDelaySlider" Minimum="0.1" Maximum="10"
+                                        TickFrequency="0.1" IsSnapToTickEnabled="True"
                                         ValueChanged="OnPauseDelayChanged"/>
                             </StackPanel>
                         </Border>

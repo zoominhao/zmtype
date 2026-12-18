@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Xunit;
 using ZMType.Core;
 
@@ -6,6 +7,69 @@ namespace ZMType.Tests;
 
 public sealed class ZMTypeCoreTests
 {
+    [Fact]
+    public void PauseDefaultsDependOnSentenceEndingPunctuation()
+    {
+        var settings = new AppSettings();
+        Assert.Equal(3, settings.RemainingPauseSec("还在想", 0));
+        Assert.Equal(1, settings.RemainingPauseSec("写完了。", 0));
+    }
+
+    [Theory]
+    [InlineData(15, 10, 15, 10)]
+    [InlineData(16, 11, 15, 10)]
+    [InlineData(12.5, 8.5, 12.5, 8.5)]
+    public void PauseLimitsSurviveReload(double normal, double period, double expectedNormal, double expectedPeriod)
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            new AppSettings { PauseDelaySec = normal, PeriodPauseDelaySec = period }.Save(file);
+            var loaded = AppSettings.Load(file);
+            Assert.Equal(expectedNormal, loaded.PauseDelaySec);
+            Assert.Equal(expectedPeriod, loaded.PeriodPauseDelaySec);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Theory]
+    [InlineData("写好了。", 0)]
+    [InlineData("All done.  \n", 0)]
+    [InlineData("写好了。　", 0)]
+    [InlineData("还在想", 1.4)]
+    [InlineData("先等等。还有", 1.4)]
+    [InlineData("v1.2", 1.4)]
+    [InlineData("太好了！", 0)]
+    [InlineData("OK!", 0)]
+    [InlineData("还好吗？", 0)]
+    [InlineData("Ready? \n", 0)]
+    [InlineData("真的吗？！　", 0)]
+    [InlineData("还好吗？我想", 1.4)]
+    [InlineData("OK! Next", 1.4)]
+    [InlineData("等等，", 1.4)]
+    [InlineData(" \n", 1.4)]
+    public void PauseDelayUsesSentenceEndingPunctuationAndCountsFromLastInput(string text, double expected)
+    {
+        var settings = new AppSettings { PauseDelaySec = 1.8, PeriodPauseDelaySec = 0.2 };
+        Assert.Equal(0.2, settings.FirstPauseCheckSec);
+        Assert.Equal(expected, settings.RemainingPauseSec(text, 0.4), 3);
+        Assert.Equal(0, settings.RemainingPauseSec(text, 2));
+    }
+
+    [Fact]
+    public void PeriodDelayIsIndependentAndBackwardCompatible()
+    {
+        var settings = JsonSerializer.Deserialize<AppSettings>("""{"PauseDelaySec":0.6}""")!;
+        Assert.Equal(1, settings.PeriodPauseDelaySec);
+        settings.PeriodPauseDelaySec = 0.9;
+        var saved = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings.Clone()))!;
+        Assert.Equal(0.6, saved.FirstPauseCheckSec);
+        Assert.Equal(0.3, saved.RemainingPauseSec("好了。", 0.6), 3);
+    }
+
     [Fact]
     public void ClassifyChineseAndMixedText()
     {

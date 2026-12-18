@@ -520,6 +520,26 @@ struct SettingsView: View {
 
     // MARK: - Tab 3: Trigger & Interaction
 
+    private func pauseSlider(_ label: String, _ key: WritableKeyPath<AppSettings, Double>, range: ClosedRange<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(label)
+                Spacer()
+                Text(String(format: "%.1f 秒", coordinator.settings[keyPath: key]))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            Slider(value: Binding(
+                get: { coordinator.settings[keyPath: key] },
+                set: {
+                    coordinator.settings[keyPath: key] = $0
+                    coordinator.saveSettings()
+                }
+            ), in: range, step: 0.1)
+            .disabled(!coordinator.settings.autoTriggerEnabled)
+        }
+    }
+
     private var triggerSettingsTab: some View {
         Form {
             Section("权限状态") {
@@ -551,7 +571,7 @@ struct SettingsView: View {
                     }
                 }
 
-                Toggle("打字停顿后自动弹出浮窗", isOn: Binding(
+                Toggle("停顿后在后台翻译或润色，完成后弹出浮窗", isOn: Binding(
                     get: { coordinator.settings.autoTriggerEnabled },
                     set: {
                         coordinator.settings.autoTriggerEnabled = $0
@@ -559,27 +579,8 @@ struct SettingsView: View {
                     }
                 ))
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text("停顿触发时长")
-                        Spacer()
-                        Text(String(format: "%.1f 秒", coordinator.settings.pauseDelaySec))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { coordinator.settings.pauseDelaySec },
-                            set: {
-                                coordinator.settings.pauseDelaySec = $0
-                                coordinator.saveSettings()
-                            }
-                        ),
-                        in: 0.5...2.5,
-                        step: 0.1
-                    )
-                    .disabled(!coordinator.settings.autoTriggerEnabled)
-                }
+                pauseSlider("普通停顿后等待", \.pauseDelaySec, range: AppSettings.pauseDelayRange)
+                pauseSlider("句末标点后等待（中英文句号、感叹号、问号）", \.periodPauseDelaySec, range: AppSettings.periodPauseDelayRange)
             }
 
             Section("划词翻译（只读内容英译中 / 单词释义）") {

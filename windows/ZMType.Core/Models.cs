@@ -284,7 +284,20 @@ public sealed class AppSettings
 
     // Trigger & interaction
     public bool AutoTriggerEnabled { get; set; } = true;
-    public double PauseDelaySec { get; set; } = 1.0;
+    public double PauseDelaySec { get; set; } = 3.0;
+    public double PeriodPauseDelaySec { get; set; } = 1.0;
+
+    [JsonIgnore]
+    public double FirstPauseCheckSec => Math.Min(PauseDelaySec, PeriodPauseDelaySec);
+
+    public double RemainingPauseSec(string text, double elapsed)
+    {
+        var trimmed = text.TrimEnd();
+        var endsSentence = trimmed.Length > 0 && trimmed[^1] is '。' or '.' or '！' or '!' or '？' or '?';
+        var delay = endsSentence ? PeriodPauseDelaySec : PauseDelaySec;
+        return Math.Max(0, delay - elapsed);
+    }
+
     public HotkeyPreset HotkeyPreset { get; set; } = HotkeyPreset.AltSpace;
     public WritingTone DefaultTone { get; set; } = WritingTone.Casual;
     public bool PreferPasteReplacement { get; set; } = false;
@@ -567,6 +580,7 @@ public sealed class AppSettings
         OllamaModel = OllamaModel,
         AutoTriggerEnabled = AutoTriggerEnabled,
         PauseDelaySec = PauseDelaySec,
+        PeriodPauseDelaySec = PeriodPauseDelaySec,
         HotkeyPreset = HotkeyPreset,
         DefaultTone = DefaultTone,
         PreferPasteReplacement = PreferPasteReplacement,
@@ -647,7 +661,8 @@ public sealed class AppSettings
         OllamaModel ??= "qwen2.5:7b";
         GlobalGlossary ??= string.Empty;
         UserProfileContext ??= string.Empty;
-        PauseDelaySec = Math.Clamp(PauseDelaySec, 0.3, 5.0);
+        PauseDelaySec = Math.Clamp(PauseDelaySec, 0.5, 15.0);
+        PeriodPauseDelaySec = Math.Clamp(PeriodPauseDelaySec, 0.1, 10.0);
         MinChineseCharsForAutoTranslate = Math.Clamp(MinChineseCharsForAutoTranslate, 1, 20);
         MinEnglishWordsForAutoPolish = Math.Clamp(MinEnglishWordsForAutoPolish, 1, 20);
 

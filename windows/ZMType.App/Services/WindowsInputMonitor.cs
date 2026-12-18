@@ -37,7 +37,6 @@ internal sealed class WindowsInputMonitor : IDisposable
 
     private static readonly HashSet<uint> IgnoredPassiveKeyCodes =
     [
-        NativeMethods.VK_RETURN,
         NativeMethods.VK_ESCAPE,
         NativeMethods.VK_LEFT,
         NativeMethods.VK_UP,
@@ -50,6 +49,7 @@ internal sealed class WindowsInputMonitor : IDisposable
     ];
 
     public Action? OnPauseTriggered { get; set; }
+    public Action? OnPauseCancelled { get; set; }
     public Action? OnUserActivityChanged { get; set; }
     public Action? OnForegroundAppChanged { get; set; }
     public Action? OnPotentialMessageSubmitOrSwitch { get; set; }
@@ -182,14 +182,11 @@ internal sealed class WindowsInputMonitor : IDisposable
         {
             _debounceTimer.Stop();
             _selectionCheckTimer.Stop();
+            OnPauseCancelled?.Invoke();
         }
         else
         {
-            _dispatcher.BeginInvoke(() =>
-            {
-                _debounceTimer.Stop();
-                _selectionCheckTimer.Stop();
-            });
+            _dispatcher.BeginInvoke(() => CancelPendingPause());
         }
     }
 
@@ -202,12 +199,13 @@ internal sealed class WindowsInputMonitor : IDisposable
     private void SchedulePauseCheck()
     {
         _debounceTimer.Stop();
+        OnPauseCancelled?.Invoke();
         if (ShouldMonitorAutoTrigger?.Invoke() != true)
         {
             return;
         }
 
-        var delaySec = Math.Max(0.35, PauseDelayProvider?.Invoke() ?? 1.0);
+        var delaySec = PauseDelayProvider?.Invoke() ?? 1.0;
         _debounceTimer.Interval = TimeSpan.FromSeconds(delaySec);
         _debounceTimer.Start();
     }
@@ -301,7 +299,7 @@ internal sealed class WindowsInputMonitor : IDisposable
                     _dispatcher.BeginInvoke(() => OnDismissSelectionBadge?.Invoke());
                 }
 
-                if (IsPanelVisible?.Invoke() == true && !insidePanel)
+                if (!insidePanel)
                 {
                     _dispatcher.BeginInvoke(() =>
                     {
@@ -483,6 +481,16 @@ internal sealed class WindowsInputMonitor : IDisposable
             return;
         }
 
+        if (vk == NativeMethods.VK_RETURN || vk == NativeMethods.VK_TAB)
+        {
+            CancelPendingPause();
+            if (vk == NativeMethods.VK_RETURN && !shiftDown)
+            {
+                OnPotentialMessageSubmitOrSwitch?.Invoke();
+            }
+            return;
+        }
+
         // Ignore Ctrl shortcuts except Ctrl+V (paste)
         if (ctrlDown && vk != NativeMethods.VK_V)
         {
@@ -493,15 +501,7 @@ internal sealed class WindowsInputMonitor : IDisposable
             return;
         }
 
-        // Plain Enter likely sent a chat message -> notify coordinator so any per-message pause checks if box cleared
-        if (vk == NativeMethods.VK_RETURN && !shiftDown)
-        {
-            CancelPendingPause();
-            OnPotentialMessageSubmitOrSwitch?.Invoke();
-            return;
-        }
-
-        // Ignore Escape, Shift+Enter, and navigation keys
+        // Ignore Escape and navigation keys
         if (IgnoredPassiveKeyCodes.Contains(vk))
         {
             CancelPendingPause();

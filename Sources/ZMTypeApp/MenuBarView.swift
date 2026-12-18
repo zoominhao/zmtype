@@ -127,7 +127,7 @@ struct MenuBarView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("停顿自动浮窗")
                         .font(.system(size: 13))
-                    Text("打字停顿 \(String(format: "%.1f", coordinator.settings.pauseDelaySec)) 秒后自动提示")
+                    Text(String(format: "普通 %.1f 秒 · 句末 %.1f 秒", coordinator.settings.pauseDelaySec, coordinator.settings.periodPauseDelaySec))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }

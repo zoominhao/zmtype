@@ -69,7 +69,7 @@ public partial class TrayPopupWindow : Window
         }
 
         AutoTriggerCheckBox.IsChecked = s.AutoTriggerEnabled;
-        PauseHintText.Text = $"打字停顿 {s.PauseDelaySec:0.0} 秒后自动提示";
+        PauseHintText.Text = $"普通 {s.PauseDelaySec:0.0} 秒 · 句末 {s.PeriodPauseDelaySec:0.0} 秒";
         EnabledAppsText.Text = s.EnabledAppsSummary;
         HotkeyText.Text = s.HotkeyPreset.ShortLabel();
         StatusText.Text = _coordinator.LastStatusMessage;

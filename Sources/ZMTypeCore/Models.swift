@@ -283,7 +283,23 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     // Trigger & interaction
     public var autoTriggerEnabled: Bool = true
-    public var pauseDelaySec: Double = 1.0
+    public static let pauseDelayRange = 0.5...15.0
+    public static let periodPauseDelayRange = 0.1...10.0
+    public var pauseDelaySec: Double = 3.0
+    public var periodPauseDelaySec: Double = 1.0
+
+    public var firstPauseCheckSec: Double { min(pauseDelaySec, periodPauseDelaySec) }
+
+    public func remainingPauseSec(for text: String, elapsed: Double) -> Double {
+        let last = text.trimmingCharacters(in: .whitespacesAndNewlines).last
+        let delay: Double
+        switch last {
+        case "。", ".", "！", "!", "？", "?": delay = periodPauseDelaySec
+        default: delay = pauseDelaySec
+        }
+        return max(0, delay - elapsed)
+    }
+
     public var hotkeyPreset: HotkeyPreset = .optionSpace
     public var defaultTone: WritingTone = .casual
     public var preferPasteReplacement: Bool = false
@@ -325,7 +341,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
         ollamaBaseURL = try c.decodeIfPresent(String.self, forKey: .ollamaBaseURL) ?? d.ollamaBaseURL
         ollamaModel = try c.decodeIfPresent(String.self, forKey: .ollamaModel) ?? d.ollamaModel
         autoTriggerEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoTriggerEnabled) ?? d.autoTriggerEnabled
-        pauseDelaySec = try c.decodeIfPresent(Double.self, forKey: .pauseDelaySec) ?? d.pauseDelaySec
+        let pauseDelay = try c.decodeIfPresent(Double.self, forKey: .pauseDelaySec) ?? d.pauseDelaySec
+        pauseDelaySec = min(Self.pauseDelayRange.upperBound, max(Self.pauseDelayRange.lowerBound, pauseDelay))
+        let periodDelay = try c.decodeIfPresent(Double.self, forKey: .periodPauseDelaySec) ?? d.periodPauseDelaySec
+        periodPauseDelaySec = min(Self.periodPauseDelayRange.upperBound, max(Self.periodPauseDelayRange.lowerBound, periodDelay))
         hotkeyPreset = try c.decodeIfPresent(HotkeyPreset.self, forKey: .hotkeyPreset) ?? d.hotkeyPreset
         defaultTone = try c.decodeIfPresent(WritingTone.self, forKey: .defaultTone) ?? d.defaultTone
         preferPasteReplacement = try c.decodeIfPresent(Bool.self, forKey: .preferPasteReplacement) ?? d.preferPasteReplacement

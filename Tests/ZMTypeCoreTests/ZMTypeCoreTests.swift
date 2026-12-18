@@ -3,6 +3,43 @@ import XCTest
 @testable import ZMTypeCore
 
 final class ZMTypeCoreTests: XCTestCase {
+    func testPauseDefaultsAndLimits() throws {
+        let defaults = AppSettings()
+        XCTAssertEqual(defaults.remainingPauseSec(for: "还在想", elapsed: 0), 3)
+        XCTAssertEqual(defaults.remainingPauseSec(for: "写完了。", elapsed: 0), 1)
+        for (normal, period) in [(15.0, 10.0), (16.0, 11.0), (12.5, 8.5)] {
+            var settings = defaults
+            settings.pauseDelaySec = normal
+            settings.periodPauseDelaySec = period
+            let loaded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+            XCTAssertEqual(loaded.pauseDelaySec, min(normal, 15))
+            XCTAssertEqual(loaded.periodPauseDelaySec, min(period, 10))
+        }
+    }
+
+    func testPauseDelayUsesSentenceEndingPunctuationAndCountsFromLastInput() {
+        var settings = AppSettings()
+        settings.pauseDelaySec = 1.8
+        settings.periodPauseDelaySec = 0.2
+        XCTAssertEqual(settings.firstPauseCheckSec, 0.2)
+        for text in ["写好了。", "All done.  \n", "写好了。　", "太好了！", "OK!", "还好吗？", "Ready? \n", "真的吗？！　"] {
+            XCTAssertEqual(settings.remainingPauseSec(for: text, elapsed: 0.2), 0)
+        }
+        for text in ["还在想", "先等等。还有", "v1.2", "还好吗？我想", "OK! Next", "等等，", " \n"] {
+            XCTAssertEqual(settings.remainingPauseSec(for: text, elapsed: 0.4), 1.4, accuracy: 0.001)
+        }
+        XCTAssertEqual(settings.remainingPauseSec(for: "等一下", elapsed: 2), 0)
+    }
+
+    func testPeriodDelayIsIndependentAndBackwardCompatible() throws {
+        var settings = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"pauseDelaySec":0.6}"#.utf8))
+        XCTAssertEqual(settings.periodPauseDelaySec, 1)
+        settings.periodPauseDelaySec = 0.9
+        let saved = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(saved.firstPauseCheckSec, 0.6)
+        XCTAssertEqual(saved.remainingPauseSec(for: "好了。", elapsed: 0.6), 0.3, accuracy: 0.001)
+    }
+
     // MARK: - TextClassifier
 
     func testClassifyChineseAndMixedText() {

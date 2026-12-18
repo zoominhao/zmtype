@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Windows.Threading;
 using ZMType.App.Services;
@@ -290,6 +291,7 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
 
     public void SaveSettings()
     {
+        _inputMonitor.CancelPendingPause();
         Settings.Save();
         _cache.Clear();
         _cacheOrder.Clear();
@@ -430,21 +432,36 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         _selectionBadgeWindow?.HideBadge();
     }
 
+    private void CancelBackgroundRequest()
+    {
+        if (PanelState.IsVisible) return;
+        CancelActiveRequest();
+        _currentCapture = null;
+    }
+
+    private async Task<CapturedInput?> CurrentInputMatchingAsync(CapturedInput source, CancellationToken token)
+    {
+        if (!Settings.AutoTriggerEnabled || PanelState.IsVisible || _isPerformingSyntheticOperation) return null;
+        var input = await WindowsTextAccessor.Shared.CapturePassiveFromUiaAsync(Settings);
+        if (token.IsCancellationRequested || input is null || input.TargetHwnd != source.TargetHwnd
+            || input.WindowTitle != source.WindowTitle || input.ElementSignature != source.ElementSignature
+            || input.Mode != source.Mode || input.Text != source.Text)
+        {
+            return null;
+        }
+        return input;
+    }
+
     private async void TriggerFromPause()
     {
-        if (!Settings.AutoTriggerEnabled || _isPerformingSyntheticOperation)
-        {
-            return;
-        }
+        if (!Settings.AutoTriggerEnabled || PanelState.IsVisible || _isPerformingSyntheticOperation) return;
 
-        // Anti-loop cooldown after a replacement
-        if ((DateTime.UtcNow - _lastReplacedAt).TotalSeconds < 1.8)
-        {
-            return;
-        }
-
-        DiagnosticLog.Info("TriggerFromPause fired");
+        CancelBackgroundRequest();
+        _activeCts = new CancellationTokenSource();
+        var token = _activeCts.Token;
+        var readTime = Stopwatch.StartNew();
         var capture = await WindowsTextAccessor.Shared.CapturePassiveFromUiaAsync(Settings);
+        if (token.IsCancellationRequested) return;
         if (capture is null)
         {
             // If currently paused and the input box became empty (e.g. user cleared/deleted draft) or switched, clear pause
@@ -455,7 +472,25 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
             return;
         }
 
-        // Check per-message pause scope
+        // The first timer already waited for the shorter delay. Include UIA read time too.
+        var elapsed = Settings.FirstPauseCheckSec + readTime.Elapsed.TotalSeconds;
+        var remaining = Settings.RemainingPauseSec(capture.Text, elapsed);
+        if (remaining > 0)
+        {
+            try
+            {
+                await Task.Delay((int)Math.Ceiling(remaining * 1000), token);
+            }
+            catch (OperationCanceledException) { return; }
+            capture = await CurrentInputMatchingAsync(capture, token);
+            if (capture is null || token.IsCancellationRequested) return;
+        }
+        ProcessPausedInput(capture);
+    }
+
+    private void ProcessPausedInput(CapturedInput capture)
+    {
+        if ((DateTime.UtcNow - _lastReplacedAt).TotalSeconds < 1.8) return;
         if (_pausedInputScope is { } paused)
         {
             if (IsSameConversationScope(paused, capture.TargetHwnd, capture.WindowTitle, capture.ElementSignature))
@@ -477,11 +512,6 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         {
             return;
         }
-        if (PanelState.IsVisible && TextClassifier.IsPracticallyEqual(trimmed, PanelState.SourceText))
-        {
-            return;
-        }
-
         var outcome = TextClassifier.Classify(trimmed, isManualTrigger: false, Settings);
         DiagnosticLog.Info($"TriggerFromPause: proc={capture.ProcessName} len={trimmed.Length} outcome={outcome.ShouldProcess}/{outcome.TaskKind}/{outcome.SkipReason}");
         if (!outcome.ShouldProcess || outcome.TaskKind is not TextTaskKind taskKind)
@@ -491,7 +521,7 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
 
         PanelState.IsAdvancedExpanded = false;
         PanelState.ExtraContext = string.Empty;
-        PresentAndProcess(capture, taskKind, Settings.DefaultTone, extraContext: string.Empty, bypassCache: false);
+        PresentAndProcess(capture, taskKind, Settings.DefaultTone, extraContext: string.Empty, bypassCache: false, showWhenComplete: true);
     }
 
     // MARK: - Panel Actions
@@ -816,7 +846,8 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         TextTaskKind taskKind,
         WritingTone tone,
         string extraContext,
-        bool bypassCache)
+        bool bypassCache,
+        bool showWhenComplete = false)
     {
         CancelActiveRequest();
         _currentCapture = capture;
@@ -861,16 +892,19 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         }
 
         PanelState.OutputText = string.Empty;
-        PanelState.IsStreaming = true;
-        PanelState.IsVisible = true;
-        _floatingWindow?.ShowNear(capture.AnchorPhysicalRect);
+        PanelState.IsStreaming = !showWhenComplete;
+        if (!showWhenComplete)
+        {
+            PanelState.IsVisible = true;
+            _floatingWindow?.ShowNear(capture.AnchorPhysicalRect);
+        }
 
         var settingsSnapshot = Settings.Clone();
         var textSnapshot = capture.Text;
         var cts = new CancellationTokenSource();
         _activeCts = cts;
 
-        _ = ProcessStreamingAsync(cacheKey, textSnapshot, taskKind, tone, combinedContext, settingsSnapshot, capture, cts);
+        _ = ProcessStreamingAsync(cacheKey, textSnapshot, taskKind, tone, combinedContext, settingsSnapshot, capture, cts, showWhenComplete);
     }
 
     private static string BuildCombinedExtraContext(string quotedReplyContext, string manualExtraContext)
@@ -900,7 +934,8 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         string extraContext,
         AppSettings settingsSnapshot,
         CapturedInput capture,
-        CancellationTokenSource cts)
+        CancellationTokenSource cts,
+        bool showWhenComplete)
     {
         try
         {
@@ -910,7 +945,7 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
                 tone: tone,
                 settings: settingsSnapshot,
                 extraContext: extraContext,
-                onPartial: partial =>
+                onPartial: showWhenComplete ? null : partial =>
                 {
                     if (cts.IsCancellationRequested)
                     {
@@ -918,7 +953,7 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
                     }
                     _dispatcher.BeginInvoke(() =>
                     {
-                        if (cts.IsCancellationRequested)
+                        if (cts.IsCancellationRequested || !PanelState.IsStreaming)
                         {
                             return;
                         }
@@ -933,6 +968,17 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
                 return;
             }
 
+            if (showWhenComplete)
+            {
+                var latest = await CurrentInputMatchingAsync(capture, cts.Token);
+                if (cts.IsCancellationRequested) return;
+                if (latest is null)
+                {
+                    CancelBackgroundRequest();
+                    return;
+                }
+                _currentCapture = latest;
+            }
             StoreCache(cacheKey, result);
             PanelState.OutputText = result.OutputText;
             PanelState.IsStreaming = false;
@@ -940,7 +986,15 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
             PanelState.EngineLabel = result.EngineLabel;
             PanelState.IsNoChangeNeeded =
                 taskKind == TextTaskKind.PolishEn && TextClassifier.IsPracticallyEqual(result.OutputText, textSnapshot);
-            _floatingWindow?.ResizeToFit(capture.AnchorPhysicalRect);
+            if (showWhenComplete)
+            {
+                PanelState.IsVisible = true;
+                _floatingWindow?.ShowNear(_currentCapture?.AnchorPhysicalRect);
+            }
+            else
+            {
+                _floatingWindow?.ResizeToFit(capture.AnchorPhysicalRect);
+            }
             LastStatusMessage = $"{taskKind.BadgeLabel()} · {result.LatencyMs} ms";
         }
         catch (OperationCanceledException)
@@ -951,6 +1005,12 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
         {
             if (cts.IsCancellationRequested)
             {
+                return;
+            }
+            if (showWhenComplete)
+            {
+                CancelBackgroundRequest();
+                LastStatusMessage = "自动处理失败，请用快捷键重试";
                 return;
             }
             PanelState.IsStreaming = false;
@@ -1021,10 +1081,11 @@ public sealed class AppCoordinator : INotifyPropertyChanged, IDisposable
     private void SetupInputMonitor()
     {
         _inputMonitor.ShouldMonitorAutoTrigger = () =>
-            Settings.AutoTriggerEnabled && !_isPerformingSyntheticOperation;
+            Settings.AutoTriggerEnabled && !_isPerformingSyntheticOperation && !PanelState.IsVisible;
         _inputMonitor.ShouldMonitorSelectionTrigger = () =>
             Settings.SelectionTriggerMode != SelectionTranslateTriggerMode.HotkeyOnly && !_isPerformingSyntheticOperation;
-        _inputMonitor.PauseDelayProvider = () => Settings.PauseDelaySec;
+        _inputMonitor.PauseDelayProvider = () => Settings.FirstPauseCheckSec;
+        _inputMonitor.OnPauseCancelled = CancelBackgroundRequest;
         _inputMonitor.IsPanelVisible = () => PanelState.IsVisible;
         _inputMonitor.IsPanelVisibleAndReadyToAccept = () => PanelState.CanAccept;
         _inputMonitor.IsPanelReadOnly = () => PanelState.IsReadOnly;

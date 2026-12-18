@@ -102,9 +102,12 @@ public partial class SettingsWindow : Window
             UpdateHotkeyStatus();
 
             AutoTriggerCheckBox.IsChecked = s.AutoTriggerEnabled;
-            PauseDelaySlider.Value = Math.Clamp(s.PauseDelaySec, 0.5, 2.5);
+            PauseDelaySlider.Value = s.PauseDelaySec;
             PauseDelaySlider.IsEnabled = s.AutoTriggerEnabled;
             PauseDelayValueText.Text = $"{s.PauseDelaySec:0.0} 秒";
+            PeriodPauseDelaySlider.Value = s.PeriodPauseDelaySec;
+            PeriodPauseDelaySlider.IsEnabled = s.AutoTriggerEnabled;
+            PeriodPauseDelayValueText.Text = $"{s.PeriodPauseDelaySec:0.0} 秒";
 
             SelectComboByValue(DefaultToneComboBox, s.DefaultTone);
             SelectComboByValue(SelectionModeComboBox, s.SelectionTriggerMode);
@@ -467,6 +470,7 @@ public partial class SettingsWindow : Window
         _coordinator.Settings.PreferPasteReplacement = PreferPasteCheckBox.IsChecked == true;
         _coordinator.Settings.SelectionOnlyInEnabledApps = SelectionOnlyInEnabledAppsCheckBox.IsChecked == true;
         PauseDelaySlider.IsEnabled = _coordinator.Settings.AutoTriggerEnabled;
+        PeriodPauseDelaySlider.IsEnabled = _coordinator.Settings.AutoTriggerEnabled;
         _coordinator.SaveSettings();
     }
 
@@ -483,10 +487,18 @@ public partial class SettingsWindow : Window
 
     private void OnPauseDelayChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_isLoading || PauseDelayValueText is null) return;
-        var val = Math.Round(PauseDelaySlider.Value, 1);
-        _coordinator.Settings.PauseDelaySec = val;
-        PauseDelayValueText.Text = $"{val:0.0} 秒";
+        if (_isLoading) return;
+        var val = Math.Round(e.NewValue, 1);
+        if (sender == PeriodPauseDelaySlider)
+        {
+            _coordinator.Settings.PeriodPauseDelaySec = val;
+            PeriodPauseDelayValueText.Text = $"{val:0.0} 秒";
+        }
+        else
+        {
+            _coordinator.Settings.PauseDelaySec = val;
+            PauseDelayValueText.Text = $"{val:0.0} 秒";
+        }
         _coordinator.SaveSettings();
     }
 
